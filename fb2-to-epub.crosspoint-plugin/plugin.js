@@ -586,28 +586,84 @@
       return { dest: res.dest };
     });
 
+    // Адаптивные стили плагина: не даём grid-элементу #plugin-container
+    // расползаться от длинных <option>, выравниваем стрелку селекта
+    // (собственный ::after вместо background-image прошивки, который
+    // на мобильных браузерах уезжал вверх) и увеличиваем touch-цели.
+    function injectStyles() {
+      if (document.getElementById('fb2x-style')) return;
+      var st = document.createElement('style');
+      st.id = 'fb2x-style';
+      st.textContent = [
+        '#plugin-container { grid-template-columns: minmax(0, 1fr); }',
+        '#plugin-container > .card { min-width: 0; max-width: 100%; box-sizing: border-box; }',
+        '.fb2x { box-sizing: border-box; min-width: 0; max-width: 100%; overflow-wrap: anywhere; padding: 12px 4px; }',
+        '.fb2x * { box-sizing: border-box; }',
+        '.fb2x h2 { margin: 0 0 8px; }',
+        '.fb2x h3 { font-size: 16px; line-height: 1.3; margin: 10px 0 6px; }',
+        '.fb2x .fb2x-desc { color: var(--muted-color, #777); margin: 0 0 8px; }',
+        '.fb2x .fb2x-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }',
+        '.fb2x .fb2x-row > label { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }',
+        '.fb2x .fb2x-row > input[type="text"] { flex: 1 1 140px; width: auto; min-width: 0; }',
+        '.fb2x select, .fb2x input[type="text"] { width: 100%; max-width: 100%; min-width: 0; font-size: 16px; }',
+        '.fb2x .fb2x-row > label select, .fb2x .fb2x-row > label input { font-size: 16px; }',
+        '.fb2x select { -webkit-appearance: none; appearance: none; background-image: none !important; padding-right: 38px; }',
+        '.fb2x .fb2x-select { position: relative; display: block; width: 100%; min-width: 0; }',
+        '.fb2x .fb2x-select::after { content: ""; position: absolute; right: 14px; top: 50%; width: 9px; height: 9px; margin-top: -7px; border-right: 2px solid var(--muted-color, #8a8f98); border-bottom: 2px solid var(--muted-color, #8a8f98); transform: rotate(45deg); pointer-events: none; }',
+        '.fb2x .fb2x-drop { border: 2px dashed var(--control-border, #b9c6d8); border-radius: 8px; padding: 16px 12px; text-align: center; cursor: pointer; }',
+        '.fb2x .fb2x-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; }',
+        '.fb2x .fb2x-check { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; cursor: pointer; font-size: 15px; }',
+        '.fb2x .fb2x-check input { width: 18px !important; height: 18px; margin: 0; flex: 0 0 auto; }',
+        '.fb2x .fb2x-panel { border: 1px solid var(--border-color, #dde3ea); border-radius: 8px; padding: 10px 12px; margin: 6px 0 10px; font-size: 14px; min-width: 0; }',
+        '.fb2x .fb2x-sec { margin: 8px 0; min-width: 0; }',
+        '.fb2x .fb2x-sec-title { font-weight: 600; margin-bottom: 4px; }',
+        '.fb2x .fb2x-radio { display: flex; flex-wrap: wrap; gap: 6px 14px; }',
+        '.fb2x .fb2x-radio label { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-size: 15px; cursor: pointer; }',
+        '.fb2x .fb2x-radio input { width: 18px !important; height: 18px; margin: 0; flex: 0 0 auto; }',
+        '.fb2x button.fb2x-btn { min-height: 42px; padding: 8px 14px; font-size: 15px; line-height: 1.2; border-radius: 8px; border: 1px solid var(--button-bg, #4a7a62); background: var(--button-bg, #4a7a62); color: var(--button-text, #fff); flex: 0 0 auto; }',
+        '.fb2x button.fb2x-btn:disabled { opacity: .55; }',
+        '.fb2x .fb2x-list-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0; min-width: 0; }',
+        '.fb2x .fb2x-list-row > span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+        '.fb2x .fb2x-muted { font-size: 14px; color: var(--muted-color, #555); }',
+        '.fb2x progress { width: 100%; }',
+        '@media (max-width: 640px) {',
+        '  #plugin-fb2-to-epub { padding: 16px !important; }',
+        '  .fb2x { padding: 0; }',
+        '  .fb2x .fb2x-panel { padding: 8px 10px; }',
+        '  .fb2x .fb2x-row > label { flex-basis: 100%; }',
+        '}'
+      ].join('\n');
+      document.head.appendChild(st);
+    }
+
+    function wrapSelect(sel) {
+      var w = document.createElement('span');
+      w.className = 'fb2x-select';
+      w.appendChild(sel);
+      return w;
+    }
+
     function buildCard(container, api) {
+      injectStyles();
       var card = document.createElement('div');
-      card.style.padding = '12px 4px';
+      card.className = 'fb2x';
 
     var h2 = document.createElement('h2');
     h2.textContent = 'FB2 to EPUB';
     card.appendChild(h2);
 
     var desc = document.createElement('p');
-    desc.style.color = '#777';
+    desc.className = 'fb2x-desc';
     bindText(desc, 'desc');
     card.appendChild(desc);
 
     // Переключатель языка (Auto / Русский / English)
     var langRow = document.createElement('div');
-    langRow.style.margin = '4px 0 8px';
-    langRow.style.fontSize = '.9em';
+    langRow.className = 'fb2x-row';
     var langLabel = document.createElement('label');
     var langText = document.createElement('span');
     bindText(langText, 'language');
     langLabel.appendChild(langText);
-    langLabel.appendChild(document.createTextNode(': '));
     var langSel = document.createElement('select');
     [['auto', 'lang_auto'], ['ru', 'ru'], ['en', 'en']].forEach(function (o) {
       var opt = document.createElement('option');
@@ -626,7 +682,7 @@
       i18nEls.length = 0;
       loadDeviceStatus().then(function () { buildCard(container, api); });
     };
-    langLabel.appendChild(langSel);
+    langLabel.appendChild(wrapSelect(langSel));
     langRow.appendChild(langLabel);
     card.appendChild(langRow);
 
@@ -638,7 +694,7 @@
     bar.style.width = '100%';
     progressWrap.appendChild(bar);
     var status = document.createElement('div');
-    status.style.fontSize = '.9em';
+    status.className = 'fb2x-muted';
     status.style.wordBreak = 'break-word';
     status.textContent = '';
     progressWrap.appendChild(status);
@@ -660,7 +716,7 @@
     function makeButton(label, onClick) {
       var b = document.createElement('button');
       b.textContent = label;
-      b.className = 'fb2-btn';
+      b.className = 'fb2-btn fb2x-btn';
       b.onclick = onClick;
       uiButtons.push(b);
       return b;
@@ -668,7 +724,7 @@
 
     // ============ Секция 1: книги с телефона / ПК → /books ============
     var sec1 = document.createElement('div');
-    sec1.style.borderTop = '1px solid #ddd';
+    sec1.style.borderTop = '1px solid var(--border-color, #ddd)';
     sec1.style.paddingTop = '8px';
 
     var h3a = document.createElement('h3');
@@ -676,11 +732,7 @@
     sec1.appendChild(h3a);
 
     var dropZone = document.createElement('div');
-    dropZone.style.border = '2px dashed #b9c6d8';
-    dropZone.style.borderRadius = '8px';
-    dropZone.style.padding = '16px';
-    dropZone.style.textAlign = 'center';
-    dropZone.style.cursor = 'pointer';
+    dropZone.className = 'fb2x-drop';
     bindText(dropZone, 'drop');
     var fileInput = document.createElement('input');
     fileInput.type = 'file';
@@ -705,22 +757,16 @@
     sec1.appendChild(localList);
 
     var localCount = document.createElement('div');
-    localCount.style.fontSize = '.9em';
-    localCount.style.color = '#555';
+    localCount.className = 'fb2x-muted';
     sec1.appendChild(localCount);
 
     function renderLocalList() {
       localList.replaceChildren();
       localFiles.forEach(function (item, idx) {
         var row = document.createElement('div');
-        row.style.display = 'flex';
-        row.style.justifyContent = 'space-between';
-        row.style.gap = '8px';
-        row.style.margin = '3px 0';
-        row.style.fontSize = '.9em';
+        row.className = 'fb2x-list-row fb2x-muted';
         var n = document.createElement('span');
         n.textContent = item.name;
-        n.style.overflow = 'hidden'; n.style.textOverflow = 'ellipsis'; n.style.whiteSpace = 'nowrap';
         var x = document.createElement('button');
         x.textContent = '×';
         x.title = L('remove');
@@ -749,22 +795,23 @@
 
     // опции
     var optsRow = document.createElement('div');
-    optsRow.style.margin = '8px 0';
+    optsRow.className = 'fb2x-row';
     var destLabel = document.createElement('label');
     bindText(destLabel, 'dest');
     var destInput = document.createElement('input');
     destInput.type = 'text';
     destInput.value = DEFAULT_DEST;
-    destInput.style.width = '45%';
-    destInput.style.boxSizing = 'border-box';
     destLabel.appendChild(destInput);
     optsRow.appendChild(destLabel);
     sec1.appendChild(optsRow);
 
     // --- Панель настроек встроенного оптимизатора EPUB (как в File Manager) ---
     var optRow = document.createElement('label');
-    optRow.style.display = 'block';
-    optRow.style.margin = '6px 0';
+    optRow.className = 'fb2x-check';
+    optRow.style.display = 'flex';
+    optRow.style.alignItems = 'flex-start';
+    optRow.style.width = '100%';
+    optRow.style.margin = '8px 0';
     var optCheck = document.createElement('input');
     optCheck.type = 'checkbox';
     optCheck.checked = true;
@@ -776,19 +823,14 @@
     sec1.appendChild(optRow);
 
     var optPanel = document.createElement('div');
-    optPanel.style.border = '1px solid #dde3ea';
-    optPanel.style.borderRadius = '8px';
-    optPanel.style.padding = '10px 12px';
-    optPanel.style.margin = '6px 0 10px';
-    optPanel.style.fontSize = '.9em';
+    optPanel.className = 'fb2x-panel';
     sec1.appendChild(optPanel);
 
     function makeSection(title) {
       var sec = document.createElement('div');
-      sec.style.margin = '8px 0';
+      sec.className = 'fb2x-sec';
       var t = document.createElement('div');
-      t.style.fontWeight = '600';
-      t.style.marginBottom = '4px';
+      t.className = 'fb2x-sec-title';
       t.textContent = title;
       sec.appendChild(t);
       optPanel.appendChild(sec);
@@ -796,14 +838,9 @@
     }
     function makeRadioGroup(sec, name, options, selected) {
       var wrap = document.createElement('div');
-      wrap.style.display = 'flex';
-      wrap.style.flexWrap = 'wrap';
-      wrap.style.gap = '4px 12px';
+      wrap.className = 'fb2x-radio';
       options.forEach(function (o) {
         var lab = document.createElement('label');
-        lab.style.display = 'inline-flex';
-        lab.style.alignItems = 'center';
-        lab.style.gap = '4px';
         var r = document.createElement('input');
         r.type = 'radio'; r.name = name; r.value = o.value;
         r.checked = o.value === selected;
@@ -824,7 +861,7 @@
       if (v === 85) o.selected = true;
       qSel.appendChild(o);
     });
-    qSec.appendChild(qSel);
+    qSec.appendChild(wrapSelect(qSel));
 
     // Target device
     var devSec = makeSection(L('opt_device'));
@@ -851,7 +888,7 @@
       e.textContent = DEVICE_PROFILES[k].label + ' (' + DEVICE_PROFILES[k].width + '×' + DEVICE_PROFILES[k].height + ')';
       devSel.appendChild(e);
     });
-    devSec.appendChild(devSel);
+    devSec.appendChild(wrapSelect(devSel));
 
     // Rotation direction + Grayscale + Auto-crop toggles
     var gSec = makeSection(L('opt_img'));
@@ -859,21 +896,23 @@
       { value: 'right', label: L('rot_cw') },
       { value: 'left', label: L('rot_ccw') }
     ], 'right');
+    var checksWrap = document.createElement('div');
+    checksWrap.className = 'fb2x-checks';
     var grayLab = document.createElement('label');
-    grayLab.style.display = 'inline-flex'; grayLab.style.alignItems = 'center'; grayLab.style.gap = '4px';
-    grayLab.style.marginRight = '12px';
+    grayLab.className = 'fb2x-check';
     var grayCheck = document.createElement('input');
     grayCheck.type = 'checkbox'; grayCheck.checked = true;
     grayLab.appendChild(grayCheck);
     grayLab.appendChild(document.createTextNode(L('grayscale')));
-    gSec.appendChild(grayLab);
+    checksWrap.appendChild(grayLab);
     var cropLab = document.createElement('label');
-    cropLab.style.display = 'inline-flex'; cropLab.style.alignItems = 'center'; cropLab.style.gap = '4px';
+    cropLab.className = 'fb2x-check';
     var cropCheck = document.createElement('input');
     cropCheck.type = 'checkbox';
     cropLab.appendChild(cropCheck);
     cropLab.appendChild(document.createTextNode(L('autocrop')));
-    gSec.appendChild(cropLab);
+    checksWrap.appendChild(cropLab);
+    gSec.appendChild(checksWrap);
 
     // Min overlap
     var oSec = makeSection(L('opt_overlap'));
@@ -884,7 +923,7 @@
       if (v === 5) e.selected = true;
       oSel.appendChild(e);
     });
-    oSec.appendChild(oSel);
+    oSec.appendChild(wrapSelect(oSel));
 
     // Image mode (state 0/1/2/3 as in File Manager image picker)
     var mSec = makeSection(L('opt_mode'));
@@ -952,7 +991,7 @@
 
     // ============ Секция 2: пакетная конвертация папки на устройстве ============
     var sec2 = document.createElement('div');
-    sec2.style.borderTop = '1px solid #ddd';
+    sec2.style.borderTop = '1px solid var(--border-color, #ddd)';
     sec2.style.marginTop = '12px';
     sec2.style.paddingTop = '8px';
 
@@ -961,14 +1000,11 @@
     sec2.appendChild(h3b);
 
     var row = document.createElement('div');
-    row.style.margin = '4px 0';
+    row.className = 'fb2x-row';
     var folderInput = document.createElement('input');
     folderInput.type = 'text';
     folderInput.value = DEFAULT_DEST;
-    folderInput.style.width = '60%';
-    folderInput.style.boxSizing = 'border-box';
     var refreshBtn = makeButton(L('refresh'), function () { renderList(); });
-    refreshBtn.style.marginLeft = '6px';
     row.appendChild(folderInput);
     row.appendChild(refreshBtn);
     sec2.appendChild(row);
@@ -1018,17 +1054,9 @@
         }
         currentDeviceFiles.forEach(function (f) {
           var el = document.createElement('div');
-          el.style.display = 'flex';
-          el.style.alignItems = 'center';
-          el.style.justifyContent = 'space-between';
-          el.style.gap = '8px';
-          el.style.margin = '4px 0';
+          el.className = 'fb2x-list-row';
           var span = document.createElement('span');
           span.textContent = f.name;
-          span.style.flex = '1';
-          span.style.overflow = 'hidden';
-          span.style.textOverflow = 'ellipsis';
-          span.style.whiteSpace = 'nowrap';
           var btn = makeButton(L('convert'), function () {
             runBatch([{ name: f.name, read: function () { return fetchAsBuffer(f.path); } }], folder, optCheck.checked);
           });

@@ -40,11 +40,91 @@
   function decodeFB2(buffer) {
     var bytes = new Uint8Array(buffer);
     var enc = sniffEncoding(bytes);
-    var decoder = new TextDecoder(enc);
-    var text = decoder.decode(bytes);
-    // Если пролог заявлен как utf-8, а текст в windows-1251 — попытка
-    // дешифровки не нужна; доверяем объявленной кодировке.
-    return text;
+    var isUtf8 = !enc || enc === 'utf-8' || enc === 'utf8';
+    // 1) объявленная в прологе кодировка (если не utf-8)
+    if (!isUtf8 && typeof TextDecoder !== 'undefined') {
+      try { return new TextDecoder(enc).decode(bytes); } catch (e) { /* fallback */ }
+    }
+    // 2) строгий UTF-8
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch (e) { /* fallback */ }
+    // 3) типовые кодировки русских FB2
+    var fallbacks = ['windows-1251', 'ibm866', 'koi8-r'];
+    for (var i = 0; i < fallbacks.length; i++) {
+      try { return new TextDecoder(fallbacks[i]).decode(bytes); } catch (e) { /* next */ }
+    }
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+
+  // Именованные сущности, которых нет в XML (встречаются в реальных FB2).
+  function fixCommonXmlEntities(text) {
+    return String(text)
+      .replace(/&nbsp;/g, '&#160;')
+      .replace(/&mdash;/g, '&#8212;')
+      .replace(/&hellip;/g, '&#8230;')
+      .replace(/&laquo;/g, '&#171;')
+      .replace(/&raquo;/g, '&#187;')
+      .replace(/&ndash;/g, '&#8211;')
+      .replace(/&copy;/g, '&#169;')
+      .replace(/&reg;/g, '&#174;')
+      .replace(/&trade;/g, '&#8482;');
+  }
+
+  // Экранирует «одинокие» амперсанды, ломающие XML-парсер.
+  function escapeInvalidXmlAmpersands(text) {
+    return String(text).replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/g, '&amp;');
+  }
+
+  // ---------- id: санитизация и уникальный ремап (п.1) ----------
+  function sanitizeIdCandidate(value) {
+    var id = String(value || '').trim().replace(/[^\w.-]/g, '_');
+    if (!id) return '';
+    if (!/^[A-Za-z_]/.test(id)) id = 'id_' + id;
+    return id;
+  }
+
+  function buildIdMap(doc) {
+    var byNode = new Map();       // элемент -> новый id (различает дубликаты)
+    var byOriginal = new Map();   // исходный id -> первый новый id (для ссылок)
+    var used = new Set();
+    var all = doc.getElementsByTagName('*');
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (!el || !el.getAttribute) continue;
+      var original = el.getAttribute('id');
+      if (!original) continue;
+      var base = sanitizeIdCandidate(original);
+      if (!base) continue;
+      var candidate = base, index = 1;
+      while (used.has(candidate)) { candidate = base + '_' + index; index++; }
+      used.add(candidate);
+      byNode.set(el, candidate);
+      if (!byOriginal.has(original)) byOriginal.set(original, candidate);
+    }
+    return {
+      byNode: byNode,
+      byOriginal: byOriginal,
+      get: function (original) { return byOriginal.get(original); },
+      nodeId: function (el, original) {
+        return byNode.get(el) || byOriginal.get(original) || original;
+      }
+    };
+  }
+
+  // id всех элементов внутри тел <body name="notes"> (цели сносок).
+  function collectNoteIds(doc) {
+    var noteIds = new Set();
+    byTag(doc, 'body').forEach(function (body) {
+      if (String(attr(body, 'name') || '').toLowerCase() !== 'notes') return;
+      var all = body.getElementsByTagName('*');
+      for (var i = 0; i < all.length; i++) {
+        var el = all[i];
+        if (el && el.getAttribute) {
+          var id = el.getAttribute('id');
+          if (id) noteIds.add(id);
+        }
+      }
+    });
+    return noteIds;
   }
 
   // ---------------------------------------------------------------------
@@ -151,9 +231,24 @@
   // ---------------------------------------------------------------------
   // Сериализация тела FB2 в XHTML
   // ---------------------------------------------------------------------
-  function Serializer(binaries) {
+  function Serializer(binaries, idMap, noteIds) {
     this.binaries = binaries;
+    this.idMap = idMap || new Map();
+    this.noteIds = noteIds || new Set();
+    this.inNotes = false;
   }
+
+  Serializer.prototype.mapId = function (id) {
+    if (!id) return id;
+    var mapped = this.idMap && this.idMap.get ? this.idMap.get(id) : null;
+    return mapped || id;
+  };
+
+  Serializer.prototype.nodeId = function (node, id) {
+    if (!id) return id;
+    if (this.idMap && this.idMap.nodeId) return this.idMap.nodeId(node, id);
+    return this.mapId(id);
+  };
 
   Serializer.prototype.inline = function (node) {
     if (node.nodeType === 3) return escapeXml(node.nodeValue || '');
@@ -170,12 +265,30 @@
       case 'sup': return '<sup>' + children + '</sup>';
       case 'strikethrough': return '<s>' + children + '</s>';
       case 'a': {
-        var href = attr(node, 'xlink:href');
-        if (!href) href = attr(node, 'href');
-        if (href && href.charAt(0) !== '#' && href.indexOf(':') < 0) href = '#' + href;
+        var rawHref = attr(node, 'xlink:href');
+        if (!rawHref) rawHref = attr(node, 'href');
+        var href = rawHref;
+        var cls = '';
+        var epubType = '';
+        if (rawHref) {
+          if (rawHref.charAt(0) === '#') {
+            var targetId = rawHref.slice(1);
+            try { targetId = decodeURIComponent(targetId); } catch (e) { /* keep */ }
+            href = '#' + this.mapId(targetId);
+            cls = 'internal-link';
+            var isNote = this.noteIds.has(targetId) ||
+              String(attr(node, 'type') || '').toLowerCase().indexOf('note') >= 0;
+            if (isNote) { cls += ' note-link'; epubType = ' epub:type="noteref"'; }
+          } else if (rawHref.indexOf(':') < 0) {
+            href = '#' + this.mapId(rawHref);
+            cls = 'internal-link';
+          }
+        }
         var id = attr(node, 'id');
-        var iattr = id ? ' id="' + escapeXml(id) + '"' : '';
-        return '<a' + iattr + ' href="' + escapeXml(href) + '">' + (children || escapeXml(deepText(node))) + '</a>';
+        var iattr = id ? ' id="' + escapeXml(this.nodeId(node, id)) + '"' : '';
+        return '<a' + iattr + (href ? ' href="' + escapeXml(href) + '"' : '') +
+          (cls ? ' class="' + cls + '"' : '') + epubType + '>' +
+          (children || escapeXml(deepText(node))) + '</a>';
       }
       case 'image': {
         var idref = attr(node, 'xlink:href').replace(/^#/, '');
@@ -233,6 +346,7 @@
   Serializer.prototype.block = function (node, level) {
     var tag = node.localName;
     var id = attr(node, 'id');
+    if (id) id = this.nodeId(node, id);
     var iattr = id ? ' id="' + escapeXml(id) + '"' : '';
     var h = Math.min(level + 1, 6);
 
@@ -262,7 +376,10 @@
         for (var c = node.firstChild; c; c = c.nextSibling) {
           if (c.nodeType === 1) inner2 += this.block(c, level + 1);
         }
-        if (id) return '<div class="fb2-section" id="' + escapeXml(id) + '">' + inner2 + '</div>';
+        var cls2 = this.inNotes ? 'fb2-section note-section' : 'fb2-section';
+        if (id || this.inNotes) {
+          return '<div class="' + cls2 + '"' + (id ? ' id="' + escapeXml(id) + '"' : '') + '>' + inner2 + '</div>';
+        }
         return inner2;
       }
       default: {
@@ -281,6 +398,14 @@
       if (c.nodeType !== 1) continue;
       if (c.localName === 'title') continue; // заголовок главы уже выведен в wrapChapter
       out += this.block(c, 1);
+    }
+    if (section.localName === 'section') {
+      var sid = attr(section, 'id');
+      if (sid) sid = this.nodeId(section, sid);
+      var cls = this.inNotes ? 'fb2-section note-section' : 'fb2-section';
+      if (sid || this.inNotes) {
+        return '<div class="' + cls + '"' + (sid ? ' id="' + escapeXml(sid) + '"' : '') + '>' + out + '</div>';
+      }
     }
     return out;
   };
@@ -315,7 +440,15 @@
       '.cover { margin: 0; padding: 0; text-align: center; }',
       '.cover-wrap { height: 100%; text-align: center; }',
       '.cover-wrap img { max-width: 100%; max-height: 100%; }',
-      '.annotation p { text-indent: 0; }'
+      '.cover-text { padding-top: 20%; text-align: center; }',
+      '.cover-text h1 { font-size: 1.6em; margin: 0 0 .5em; }',
+      '.cover-text p { text-indent: 0; }',
+      '.annotation p { text-indent: 0; }',
+      '.internal-link { text-decoration: none; }',
+      '.note-link { vertical-align: super; font-size: .8em; }',
+      '.note-section { font-size: .9em; margin-top: 1.2em; }',
+      '.note-section p { text-indent: 0; }',
+      '.notes { page-break-before: always; }'
     ].join('\n');
     // <stylesheet type="text/css"> из description — именованные стили FB2
     byTag(doc, 'stylesheet').forEach(function (st) {
@@ -325,7 +458,9 @@
     oebps.file('styles.css', css);
 
     // --- Главы ---------------------------------------------------------
-    var serializer = new Serializer(binaries);
+    var idMap = buildIdMap(doc);
+    var noteIds = collectNoteIds(doc);
+    var serializer = new Serializer(binaries, idMap, noteIds);
     var chapters = [];
     var bodies = byTag(doc, 'body');
     var mainBodies = bodies.filter(function (b) { return attr(b, 'name') !== 'notes'; });
@@ -362,11 +497,13 @@
 
     var idx = 0;
     mainBodies.forEach(function (body) { idx += pushBodySections(body, null, idx); });
+    serializer.inNotes = true;
     notesBodies.forEach(function (body) {
       // примечания собираем в одну главу, все секции инлайн (с сохранением id-янкорей)
-      chapters.push({ title: 'Примечания', html: serializer.sectionBody(body) });
+      chapters.push({ title: 'Примечания', html: serializer.sectionBody(body), notes: true });
       idx++;
     });
+    serializer.inNotes = false;
 
     if (!chapters.length) {
       var whole = doc.documentElement;
@@ -411,7 +548,7 @@
     chapters.forEach(function (ch, i) {
       var fid = 'ch' + (i + 1);
       var fname = 'chapter-' + (i + 1) + '.xhtml';
-      oebps.file(fname, wrapChapter(ch.title, ch.html, meta.lang));
+      oebps.file(fname, wrapChapter(ch.title, ch.html, meta.lang, { notes: !!ch.notes }));
       manifest.push({ id: fid, href: fname, mediaType: 'application/xhtml+xml' });
       spine.push(fid);
       navPoints.push({ id: fid, src: fname, title: ch.title });
@@ -432,14 +569,17 @@
     });
 
     // Отдельная страница обложки (cover.xhtml) для ридеров, которым нужен лист.
+    // Если картинки-обложки нет — текстовая обложка (название + авторы).
     var guide = [{ type: 'toc', href: 'nav.xhtml', title: 'Table of Contents' }];
     if (coverId !== null && imageManifest[coverId] && imageManifest[coverId].cover) {
       var cov = imageManifest[coverId];
       oebps.file('cover.xhtml', buildCoverXhtml(meta, cov.href));
-      manifest.push({ id: 'cover', href: 'cover.xhtml', mediaType: 'application/xhtml+xml' });
-      spine.unshift('cover');
-      guide.unshift({ type: 'cover', href: 'cover.xhtml', title: 'Cover' });
+    } else {
+      oebps.file('cover.xhtml', buildTextCoverXhtml(meta));
     }
+    manifest.push({ id: 'cover', href: 'cover.xhtml', mediaType: 'application/xhtml+xml' });
+    spine.unshift('cover');
+    guide.unshift({ type: 'cover', href: 'cover.xhtml', title: 'Cover' });
 
     // nav.xhtml (EPUB 3)
     oebps.file('nav.xhtml', buildNav(meta, chapters, navPoints, meta.lang));
@@ -458,20 +598,33 @@
   function buildCoverXhtml(meta, imgHref) {
     return '<?xml version="1.0" encoding="UTF-8"?>\n' +
       '<!DOCTYPE html>\n' +
-      '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="' + escapeXml(meta.lang) + '" lang="' + escapeXml(meta.lang) + '">\n' +
+      '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="' + escapeXml(meta.lang) + '" lang="' + escapeXml(meta.lang) + '">\n' +
       '<head><meta charset="UTF-8"/><title>Cover</title>' +
       '<link rel="stylesheet" type="text/css" href="styles.css"/></head>\n' +
-      '<body class="cover"><div class="cover-wrap"><img src="' + escapeXml(imgHref) + '" alt="' + escapeXml(meta.title) + '"/></div></body>\n' +
+      '<body class="cover"><section epub:type="cover" class="cover-wrap"><img src="' + escapeXml(imgHref) + '" alt="' + escapeXml(meta.title) + '"/></section></body>\n' +
       '</html>';
   }
 
-  function wrapChapter(title, body, lang) {
+  function buildTextCoverXhtml(meta) {
+    var authors = (meta.authors && meta.authors.length) ? meta.authors : (meta.author ? [meta.author] : []);
     return '<?xml version="1.0" encoding="UTF-8"?>\n' +
       '<!DOCTYPE html>\n' +
-      '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="' + escapeXml(lang) + '" lang="' + escapeXml(lang) + '">\n' +
+      '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="' + escapeXml(meta.lang) + '" lang="' + escapeXml(meta.lang) + '">\n' +
+      '<head><meta charset="UTF-8"/><title>' + escapeXml(meta.title) + '</title>' +
+      '<link rel="stylesheet" type="text/css" href="styles.css"/></head>\n' +
+      '<body class="cover"><section epub:type="cover" class="cover-text"><h1>' + escapeXml(meta.title) + '</h1>' +
+      (authors.length ? '<p>' + escapeXml(authors.join(', ')) + '</p>' : '') +
+      '</section></body>\n</html>';
+  }
+
+  function wrapChapter(title, body, lang, opts) {
+    var bodyTag = (opts && opts.notes) ? '<body id="notes" class="notes">' : '<body>';
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' +
+      '<!DOCTYPE html>\n' +
+      '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="' + escapeXml(lang) + '" lang="' + escapeXml(lang) + '">\n' +
       '<head><meta charset="UTF-8"/><title>' + escapeXml(title) + '</title>' +
       '<link rel="stylesheet" type="text/css" href="styles.css"/></head>\n' +
-      '<body>\n<h1>' + escapeXml(title) + '</h1>\n' + body + '\n</body>\n</html>';
+      bodyTag + '\n<h1>' + escapeXml(title) + '</h1>\n' + body + '\n</body>\n</html>';
   }
 
   function buildNav(meta, chapters, navPoints, lang) {
@@ -511,9 +664,13 @@
     });
     var idrefs = spine.map(function (id) { return '    <itemref idref="' + escapeXml(id) + '"/>'; });
     var modified = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+    var creators = (meta.authors && meta.authors.length) ? meta.authors : (meta.author ? [meta.author] : []);
+    var creatorsXml = creators.map(function (a) {
+      return '    <dc:creator>' + escapeXml(a) + '</dc:creator>';
+    }).join('\n');
     var md = '    <dc:identifier id="pub-id">' + escapeXml(meta.uid) + '</dc:identifier>\n' +
       '    <dc:title>' + escapeXml(meta.title) + '</dc:title>\n' +
-      (meta.author ? '    <dc:creator>' + escapeXml(meta.author) + '</dc:creator>\n' : '') +
+      (creatorsXml ? creatorsXml + '\n' : '') +
       '    <dc:language>' + escapeXml(meta.lang) + '</dc:language>\n' +
       (meta.date ? '    <dc:date>' + escapeXml(meta.date) + '</dc:date>\n' : '    <dc:date>' + modified.slice(0, 10) + '</dc:date>\n') +
       '    <meta property="dcterms:modified">' + modified + '</meta>';
@@ -534,6 +691,33 @@
       '</package>';
   }
 
+  function chooseCoverId(binaries, coverId) {
+    var keys = Object.keys(binaries);
+    if (!keys.length) return null;
+    if (coverId) {
+      var wanted = String(coverId).replace(/^#/, '');
+      try { wanted = decodeURIComponent(wanted); } catch (e) { /* keep */ }
+      if (binaries[wanted]) return wanted;
+      var base = wanted.split('/').pop();
+      var byBase = keys.filter(function (k) {
+        return k === base || k.split('/').pop() === base;
+      })[0];
+      if (byBase) return byBase;
+      var lower = wanted.toLowerCase();
+      var byIncludes = keys.filter(function (k) {
+        var kl = k.toLowerCase();
+        return kl === lower || kl.indexOf(lower) >= 0;
+      })[0];
+      if (byIncludes) return byIncludes;
+    }
+    var named = keys.filter(function (k) {
+      return /(cover|oblozh|облож|обгортка|джакет)/i.test(k);
+    })[0];
+    if (named) return named;
+    // Если обложка не помечена, часто это первая картинка книги.
+    return keys[0];
+  }
+
   // ---------------------------------------------------------------------
   // Главная функция
   // ---------------------------------------------------------------------
@@ -543,6 +727,8 @@
       return Promise.reject(new Error('JSZip is required to build EPUB'));
     }
     var text = decodeFB2(input);
+    text = fixCommonXmlEntities(text);
+    text = escapeInvalidXmlAmpersands(text);
     var parser = new DOMParser();
     var doc = parser.parseFromString(text, 'text/xml');
     if (doc.getElementsByTagNameNS('*', 'parsererror').length) {
@@ -552,13 +738,16 @@
     // Метаданные
     var titleInfo = directChild(directChild(doc.documentElement, 'description'), 'title-info');
     var title = firstText(byTag(titleInfo, 'book-title')) || 'Untitled';
-    var authorEl = directChild(titleInfo, 'author');
-    var author = '';
-    if (authorEl) {
-      author = [firstText(directChildren(authorEl, 'first-name')),
+    // Несколько авторов: первый/средний/последний + nickname, каждый <author> — отдельный dc:creator.
+    var authors = directChildren(titleInfo, 'author').map(function (authorEl) {
+      return [
+        firstText(directChildren(authorEl, 'first-name')),
         firstText(directChildren(authorEl, 'middle-name')),
-        firstText(directChildren(authorEl, 'last-name'))].filter(Boolean).join(' ').trim();
-    }
+        firstText(directChildren(authorEl, 'last-name')),
+        firstText(directChildren(authorEl, 'nickname'))
+      ].filter(Boolean).join(' ').trim();
+    }).filter(Boolean);
+    var author = authors.join(', ');
     var lang = firstText(byTag(titleInfo, 'lang')) || 'ru';
     var date = '';
     var dateEl = directChild(titleInfo, 'date');
@@ -569,7 +758,10 @@
     var coverEl = directChild(titleInfo, 'coverpage');
     if (coverEl) {
       var imgEl = directChild(coverEl, 'image');
-      if (imgEl) coverId = attr(imgEl, 'xlink:href').replace(/^#/, '');
+      if (imgEl) {
+        coverId = attr(imgEl, 'xlink:href').replace(/^#/, '');
+        try { coverId = decodeURIComponent(coverId); } catch (e) { /* keep */ }
+      }
     }
 
     // Бинарники: <binary id="" content-type="">base64</binary>
@@ -580,12 +772,18 @@
       var mime = attr(b, 'content-type') || 'image/jpeg';
       var data = base64ToUint8(deepText(b));
       var ext = mimeToExt(mime);
-      binaries[id] = { id: id, mime: mime, ext: ext, file: imageFileName(id, ext), data: data, isCover: id === coverId };
+      binaries[id] = { id: id, mime: mime, ext: ext, file: imageFileName(id, ext), data: data, isCover: false };
     });
+
+    // Эвристики обложки: точный id из <coverpage> → basename/вхождение →
+    // имя вроде cover/обложка → первая картинка.
+    var chosenCover = chooseCoverId(binaries, coverId);
+    if (chosenCover) binaries[chosenCover].isCover = true;
 
     var meta = {
       uid: 'urn:uuid:' + uuidv4(),
       title: title,
+      authors: authors,
       author: author,
       lang: (lang || 'ru').toLowerCase(),
       date: date

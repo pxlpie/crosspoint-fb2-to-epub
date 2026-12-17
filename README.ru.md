@@ -78,21 +78,33 @@ dest?, optimize?}`) регистрируется через `api.registerAction`
    - **`<style name="…">`** → `<span class="…">`, а содержимое
      `<stylesheet type="text/css">` дописывается в `styles.css` — именованные
      стили FB2 работают;
-   - `toc.ncx` (EPUB 2) + `nav.xhtml` (EPUB 3), сохранение `id` и
+   - `toc.ncx` (EPUB 2) + `nav.xhtml` (EPUB 3); **санитизация и ремап `id`**
+     (`buildIdMap`: валидные XML id, дубликаты становятся уникальными) и
      перелинковка сносок между главами (`chapter-N.xhtml#id`);
-   - таблицы, стихи, эпиграфы, цитаты; определение кодировки (windows-1251
-     и др.) через `TextDecoder`; кириллица в имени файла EPUB сохраняется
-     без порчи (`ё`/`й` сохраняются, нормализация NFC).
+   - **семантика сносок**: ссылки на примечания получают `class="note-link"`
+     и `epub:type="noteref"`; блок примечаний — `id="notes"`, секции
+     примечаний — класс `note-section`;
+   - **устойчивость к «грязным» FB2**: чистка XML-сущностей (`&nbsp;`,
+     `&mdash;`… и одиночных `&`) до парсинга; цепочка кодировок:
+     объявленная → строгий UTF-8 → windows-1251 → ibm866 → koi8-r;
+   - **эвристики обложки**: точный id из `<coverpage>` → совпадение по
+     basename/вхождению → имя вида `cover`/`облож`… → первая картинка; если
+     картинки-обложки нет, генерируется **текстовая обложка** (название +
+     авторы);
+   - **несколько авторов** → отдельный `<dc:creator>` на каждого;
+   - таблицы, стихи, эпиграфы, цитаты; кириллица в имени файла EPUB
+     сохраняется без порчи (`ё`/`й` сохраняются, нормализация NFC).
 
 4. **Встроенный оптимизатор EPUB прошивки — переиспользуем, а не дублируем.**
    `GET /js/epub-optimizer.js` определяет глобальную `convertEpubFile(file,
    progressCb) → Blob` (серый масштаб, уменьшение/разрезание картинок под
    экран, чистка шрифтов/комментариев). Плагин подгружает оптимизатор по
    требованию (после JSZip) и перед вызовом устанавливает ожидаемые им
-   глобалы-шимы. Профиль экрана берётся из `/api/status` (`device: X3 →
-   528×792`, иначе `X4 → 480×800`), качество 85, grayscale on, auto-crop off,
-   лог-функции — no-op. Любая ошибка оптимизатора перехватывается: загружается
-   неоптимизированный EPUB. Чекбокс «Optimize EPUB for e-ink» отключает шаг.
+   глобалы-шимы. Профиль экрана берётся из поля `device` в `/api/status`:
+   для всех плат 2.1.0 есть свой профиль (см. 8a). Дефолты как в File Manager:
+   качество 85, grayscale on, auto-crop off, лог-функции — no-op. Любая
+   ошибка оптимизатора перехватывается: загружается неоптимизированный EPUB.
+   Чекбокс «Optimize EPUB for e-ink» отключает шаг.
 
 5. **JSZip — единственная внешняя библиотека**, берётся из прошивки
    (`/js/jszip.min.js`), в плагине не хранится. Оптимизатор — тоже файл
@@ -115,10 +127,10 @@ dest?, optimize?}`) регистрируется через `api.registerAction`
    прогресс-бар.
 
 8. **Настройки оптимизации как в File Manager.** В панели плагина:
-   JPEG quality (30/45/60/75/85/95 %), target device (auto/X4/X3), rotation
-   CW/CCW, min overlap (5/10/15 %), true-grayscale, auto-crop margins, image
-   mode (Normal / H-Split / V-Split / Rotate & fit / Auto). Профиль X4 — 480×800;
-   на X4 `DEVICE_EMBEDDED_FONTS=false`.
+   JPEG quality (30/45/60/75/85/95 %), target device (Авто + все платы из 8a),
+   rotation CW/CCW, min overlap (5/10/15 %), true-grayscale, auto-crop
+   margins, image mode (Normal / H-Split / V-Split / Rotate & fit / Auto).
+   На X4 (ESP32-C3) `DEVICE_EMBEDDED_FONTS=false`, на S3/PSRAM-платах `true`.
 
 8a. **Все устройства прошивки 2.1.0.** В `/api/status` поле `device` на 2.1.0
    отдаёт `BoardConfig::ACTIVE.name` (или `X3`/`X4` на C3). Плагин распознаёт
@@ -153,23 +165,32 @@ dest?, optimize?}`) регистрируется через `api.registerAction`
 
 ## Установка
 
-Скопировать папку `fb2-to-epub` в одно из поддерживаемых мест:
-`/.crosspoint/plugins/fb2-to-epub/`, `/plugins/fb2-to-epub/`
-или `/.plugins/fb2-to-epub/`. Затем включить
+Вручную (SD-карта): скопировать **содержимое** `fb2-to-epub.crosspoint-plugin/`
+в одну из поддерживаемых папок плагинов — `/.crosspoint/plugins/fb2-to-epub/`,
+`/plugins/fb2-to-epub/` или `/.plugins/fb2-to-epub/` (имя папки должно
+совпадать с `name` из манифеста). Затем включить
 **Settings → Connectivity → Plugins**. Плагин появится на
 `http://crosspoint.local/plugins`.
+
+Plugin Hub: репозиторий соответствует контракту автоматического обнаружения —
+публичный репозиторий, GitHub-тема `crosspoint-plugin`, ровно одна
+дочерняя папка `<plugin-id>.crosspoint-plugin/` в корне, чьё имя совпадает с
+`manifest.json -> name`, явный `files` и не-draft/non-prerelease Release с
+тегом, совпадающим с версией манифеста (`v0.6.0`). Plugin Hub читает пакет из
+тега Release, поэтому на каждое изменение runtime-файлов нужна новая версия
+и новый Release.
 
 ## Разработка и проверка
 
 Эталоны API: браузерный хост — `src/network/html/js/plugin-host.js`,
 контракт плагинов — `docs/sd-plugins.md`, эндпоинты —
 `docs/webserver-endpoints.md`, оптимизатор — `src/network/html/js/epub-optimizer.js`
-и его вызов в `src/network/html/FilesPage.html` (тег 2.0.0 репозитория
+и его вызов в `src/network/html/FilesPage.html` (тег 2.1.0 репозитория
 `crosspoint-reader/crosspoint-reader`).
 
 ```bash
-node --check fb2-to-epub/plugin.js
-node --check fb2-to-epub/fb2.js
+node --check fb2-to-epub.crosspoint-plugin/plugin.js
+node --check fb2-to-epub.crosspoint-plugin/fb2.js
 ```
 
 Локальный тест ядра (jszip + @xmldom/xmldom) проверяет: аннотацию, стили,

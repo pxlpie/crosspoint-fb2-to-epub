@@ -77,20 +77,32 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
      the start of the book (included in TOC);
    - **`<style name="…">`** → `<span class="…">`, and `<stylesheet>` body is
      appended to `styles.css` — named FB2 styles work;
-   - `toc.ncx` (EPUB 2) + `nav.xhtml` (EPUB 3), `id` preservation and
+   - `toc.ncx` (EPUB 2) + `nav.xhtml` (EPUB 3); **id sanitization and
+     remapping** (`buildIdMap`: valid XML ids, duplicates made unique) and
      cross-chapter footnote relinking (`chapter-N.xhtml#id`);
-   - tables, poems, epigraphs, citations; encoding detection (windows-1251
-     etc.) via `TextDecoder`; Cyrillic filenames keep `ё`/`й`, NFC normalization.
+   - **footnote semantics**: note links get `class="note-link"` and
+     `epub:type="noteref"`; the notes block gets `id="notes"`, and note
+     sections get `note-section` styling;
+   - **real-world FB2 robustness**: XML entity cleanup (`&nbsp;`, `&mdash;`… and
+     stray `&`) before parsing; encoding chain: declared → strict UTF-8 →
+     windows-1251 → ibm866 → koi8-r;
+   - **cover heuristics**: exact `<coverpage>` id → basename/contains match →
+     name match (`cover`/`облож`…) → first image; if there is no cover image,
+     a **text cover** (title + authors) is generated;
+   - **multiple authors** → one `<dc:creator>` per author;
+   - tables, poems, epigraphs, citations; Cyrillic filenames keep `ё`/`й`,
+     NFC normalization.
 
 4. **Reuse the firmware's built-in EPUB optimizer instead of duplicating it.**
    `GET /js/epub-optimizer.js` defines `convertEpubFile(file, progressCb) →
    Blob` (grayscale, downscale/crop to screen, font/comment cleanup). The
    plugin loads it on demand (after JSZip) and before calling it installs the
    globals-shim the optimizer expects on the File Manager page. Screen profile
-   comes from `/api/status` (`device: X3 → 528×792`, else `X4 → 480×800`),
-   quality 85, grayscale on, auto-crop off, no-op log functions. Any optimizer
-   error is caught: the unoptimized EPUB is uploaded instead. The
-   "Optimize EPUB for e-ink" checkbox disables the step.
+   comes from the `/api/status` `device` field: all boards supported by 2.1.0
+   have their own profile (see 8a). Defaults mirror the File Manager: quality
+   85, grayscale on, auto-crop off, no-op log functions. Any optimizer error
+   is caught: the unoptimized EPUB is uploaded instead. The "Optimize EPUB for
+   e-ink" checkbox disables the step.
 
 5. **JSZip is the only external library**, taken from the firmware
    (`/js/jszip.min.js`), not stored in the plugin. The optimizer is also a
@@ -112,10 +124,10 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
    progress feeds the shared progress bar.
 
 8. **Optimizer settings same as File Manager.** In the plugin panel: JPEG
-   quality (30/45/60/75/85/95 %), target device (auto/X4/X3), rotation
-   CW/CCW, min overlap (5/10/15 %), true-grayscale, auto-crop margins, image
-   mode (Normal / H-Split / V-Split / Rotate & fit / Auto). X4 profile is
-   480×800; on X4 `DEVICE_EMBEDDED_FONTS=false`.
+   quality (30/45/60/75/85/95 %), target device (Auto + every board from 8a),
+   rotation CW/CCW, min overlap (5/10/15 %), true-grayscale, auto-crop
+   margins, image mode (Normal / H-Split / V-Split / Rotate & fit / Auto).
+   On X4 (ESP32-C3) `DEVICE_EMBEDDED_FONTS=false`, on S3/PSRAM boards `true`.
 
 8a. **All firmware 2.1.0 devices.** In `/api/status` the `device` field on
     2.1.0 returns `BoardConfig::ACTIVE.name` (or `X3`/`X4` on C3). The plugin
@@ -150,22 +162,31 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
 
 ## Installation
 
-Copy the `fb2-to-epub` folder to one of the supported locations:
-`/.crosspoint/plugins/fb2-to-epub/`, `/plugins/fb2-to-epub/`, or
-`/.plugins/fb2-to-epub/`. Then enable **Settings → Connectivity → Plugins**.
+Manual (SD card): copy the **contents** of `fb2-to-epub.crosspoint-plugin/`
+into one of the supported plugin folders — `/.crosspoint/plugins/fb2-to-epub/`,
+`/plugins/fb2-to-epub/` or `/.plugins/fb2-to-epub/` (folder name must equal
+`name` in the manifest). Then enable **Settings → Connectivity → Plugins**.
 The plugin appears at `http://crosspoint.local/plugins`.
+
+Plugin Hub: the repository follows the automatic-discovery contract — public
+repo, GitHub topic `crosspoint-plugin`, exactly one direct-child
+`<plugin-id>.crosspoint-plugin/` payload folder whose stem matches
+`manifest.json -> name`, explicit `files`, and a non-draft, non-prerelease
+Release whose tag matches the manifest version (`v0.6.0`). Plugin Hub reads
+the payload from the Release tag, so publish a new version + Release for every
+runtime change.
 
 ## Development & checks
 
 API reference: browser host — `src/network/html/js/plugin-host.js`, plugin
 contract — `docs/sd-plugins.md`, endpoints — `docs/webserver-endpoints.md`, the
 optimizer — `src/network/html/js/epub-optimizer.js` and its call in
-`src/network/html/FilesPage.html` (tag 2.0.0 of the `crosspoint-reader`
+`src/network/html/FilesPage.html` (tag 2.1.0 of the `crosspoint-reader`
 repository).
 
 ```bash
-node --check fb2-to-epub/plugin.js
-node --check fb2-to-epub/fb2.js
+node --check fb2-to-epub.crosspoint-plugin/plugin.js
+node --check fb2-to-epub.crosspoint-plugin/fb2.js
 ```
 
 A local core test (jszip + @xmldom/xmldom) checks: annotation, styles,
