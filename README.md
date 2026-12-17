@@ -5,10 +5,11 @@
 
 **Русская версия:** [README.ru.md](README.ru.md)
 
-Browser-side SD-card plugin for **CrossPoint Reader 2.1.0** (MIT) that converts
-books **FB2** and **FB2.ZIP** to **EPUB** right in the browser of your phone or
-computer connected to the reader over Wi-Fi, and saves the result to the SD
-card. The firmware is never modified.
+Browser-side SD-card plugin for [**CrossPoint Reader**](https://github.com/crosspoint-reader/crosspoint-reader)
+(MIT, **requires firmware 2.0.0 or newer**) that converts books **FB2** and
+**FB2.ZIP** to **EPUB** right in the browser of your phone or computer connected
+to the reader over Wi-Fi, and saves the result to the SD card. The firmware is
+never modified.
 
 ## How it works
 
@@ -98,8 +99,8 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
    Blob` (grayscale, downscale/crop to screen, font/comment cleanup). The
    plugin loads it on demand (after JSZip) and before calling it installs the
    globals-shim the optimizer expects on the File Manager page. Screen profile
-   comes from the `/api/status` `device` field: all boards supported by 2.1.0
-   have their own profile (see 8a). Defaults mirror the File Manager: quality
+   comes from the `/api/status` `device` field: all supported boards have
+   their own profile (see 8a). Defaults mirror the File Manager: quality
    85, grayscale on, auto-crop off, no-op log functions. Any optimizer error
    is caught: the unoptimized EPUB is uploaded instead. The "Optimize EPUB for
    e-ink" checkbox disables the step.
@@ -129,13 +130,13 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
    margins, image mode (Normal / H-Split / V-Split / Rotate & fit / Auto).
    On X4 (ESP32-C3) `DEVICE_EMBEDDED_FONTS=false`, on S3/PSRAM boards `true`.
 
-8a. **All firmware 2.1.0 devices.** In `/api/status` the `device` field on
-    2.1.0 returns `BoardConfig::ACTIVE.name` (or `X3`/`X4` on C3). The plugin
+8a. **All supported devices.** In `/api/status` the `device` field returns
+    `BoardConfig::ACTIVE.name` (or `X3`/`X4` on ESP32-C3). The plugin
     recognizes all boards — X3/X4, X4 Pro/Classic, Sticky, Paper Mono, Seeed
     reTerminal E1001, Metalio E-Ink 4 and Plus, EEGO A4, Picco, Waveshare 3.97",
     OnePage, LILYGO T5 S3, M5Paper v1.1/S3, Silkscreen, Murphy M4/M3,
     PaperColor — with their screen sizes and PSRAM/embedded-font flags
-    (`DEVICE_EMBEDDED_FONTS` for optimizer 2.1.0). The Target device list has
+    (`DEVICE_EMBEDDED_FONTS` for the optimizer). The Target device list has
     all models; "Auto" takes the device from `/api/status`, with a fallback
     based on `embeddedFonts` for unknown names.
 
@@ -172,7 +173,7 @@ Plugin Hub: the repository follows the automatic-discovery contract — public
 repo, GitHub topic `crosspoint-plugin`, exactly one direct-child
 `<plugin-id>.crosspoint-plugin/` payload folder whose stem matches
 `manifest.json -> name`, explicit `files`, and a non-draft, non-prerelease
-Release whose tag matches the manifest version (`v0.6.0`). Plugin Hub reads
+Release whose tag matches the manifest version (`v0.6.1`). Plugin Hub reads
 the payload from the Release tag, so publish a new version + Release for every
 runtime change.
 
@@ -181,8 +182,8 @@ runtime change.
 API reference: browser host — `src/network/html/js/plugin-host.js`, plugin
 contract — `docs/sd-plugins.md`, endpoints — `docs/webserver-endpoints.md`, the
 optimizer — `src/network/html/js/epub-optimizer.js` and its call in
-`src/network/html/FilesPage.html` (tag 2.1.0 of the `crosspoint-reader`
-repository).
+`src/network/html/FilesPage.html` of the
+[crosspoint-reader repository](https://github.com/crosspoint-reader/crosspoint-reader).
 
 ```bash
 node --check fb2-to-epub.crosspoint-plugin/plugin.js

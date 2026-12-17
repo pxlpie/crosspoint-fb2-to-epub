@@ -6,10 +6,10 @@
 
 **English version:** [README.md](README.md)
 
-Браузерный SD-card-плагин для прошивки **CrossPoint Reader 2.1.0** (MIT),
-который конвертирует книги **FB2** и **FB2.ZIP** в **EPUB** прямо в браузере
-телефона/ПК, подключённого к ридеру по Wi-Fi, и сохраняет результат на
-SD-карту. Прошивка не изменяется.
+Браузерный SD-card-плагин для прошивки [**CrossPoint Reader**](https://github.com/crosspoint-reader/crosspoint-reader)
+(MIT, **требуется прошивка 2.0.0 или новее**), который конвертирует книги
+**FB2** и **FB2.ZIP** в **EPUB** прямо в браузере телефона/ПК, подключённого
+к ридеру по Wi-Fi, и сохраняет результат на SD-карту. Прошивка не изменяется.
 
 ## Что это и как работает
 
@@ -101,7 +101,7 @@ dest?, optimize?}`) регистрируется через `api.registerAction`
    экран, чистка шрифтов/комментариев). Плагин подгружает оптимизатор по
    требованию (после JSZip) и перед вызовом устанавливает ожидаемые им
    глобалы-шимы. Профиль экрана берётся из поля `device` в `/api/status`:
-   для всех плат 2.1.0 есть свой профиль (см. 8a). Дефолты как в File Manager:
+   для всех поддерживаемых плат есть свой профиль (см. 8a). Дефолты как в File Manager:
    качество 85, grayscale on, auto-crop off, лог-функции — no-op. Любая
    ошибка оптимизатора перехватывается: загружается неоптимизированный EPUB.
    Чекбокс «Optimize EPUB for e-ink» отключает шаг.
@@ -132,13 +132,13 @@ dest?, optimize?}`) регистрируется через `api.registerAction`
    margins, image mode (Normal / H-Split / V-Split / Rotate & fit / Auto).
    На X4 (ESP32-C3) `DEVICE_EMBEDDED_FONTS=false`, на S3/PSRAM-платах `true`.
 
-8a. **Все устройства прошивки 2.1.0.** В `/api/status` поле `device` на 2.1.0
-   отдаёт `BoardConfig::ACTIVE.name` (или `X3`/`X4` на C3). Плагин распознаёт
+8a. **Все поддерживаемые устройства.** В `/api/status` поле `device` отдаёт
+   `BoardConfig::ACTIVE.name` (или `X3`/`X4` на ESP32-C3). Плагин распознаёт
    все платы: X3/X4, X4 Pro/Classic, Sticky, Paper Mono, Seeed reTerminal
    E1001, Metalio E-Ink 4 и Plus, EEGO A4, Picco, Waveshare 3.97", OnePage,
    LILYGO T5 S3, M5Paper v1.1/S3, Silkscreen, Murphy M4/M3, PaperColor — с их
    размерами экрана и признаками PSRAM/встроенных шрифтов
-   (`DEVICE_EMBEDDED_FONTS` для оптимизатора 2.1.0). Список Target device
+   (`DEVICE_EMBEDDED_FONTS` для оптимизатора). Список Target device
    содержит все модели; «Авто» берёт устройство из `/api/status`, с запасным
    определением по `embeddedFonts` для неизвестных имён.
 
@@ -176,7 +176,7 @@ Plugin Hub: репозиторий соответствует контракту
 публичный репозиторий, GitHub-тема `crosspoint-plugin`, ровно одна
 дочерняя папка `<plugin-id>.crosspoint-plugin/` в корне, чьё имя совпадает с
 `manifest.json -> name`, явный `files` и не-draft/non-prerelease Release с
-тегом, совпадающим с версией манифеста (`v0.6.0`). Plugin Hub читает пакет из
+тегом, совпадающим с версией манифеста (`v0.6.1`). Plugin Hub читает пакет из
 тега Release, поэтому на каждое изменение runtime-файлов нужна новая версия
 и новый Release.
 
@@ -185,8 +185,8 @@ Plugin Hub: репозиторий соответствует контракту
 Эталоны API: браузерный хост — `src/network/html/js/plugin-host.js`,
 контракт плагинов — `docs/sd-plugins.md`, эндпоинты —
 `docs/webserver-endpoints.md`, оптимизатор — `src/network/html/js/epub-optimizer.js`
-и его вызов в `src/network/html/FilesPage.html` (тег 2.1.0 репозитория
-`crosspoint-reader/crosspoint-reader`).
+и его вызов в `src/network/html/FilesPage.html` из
+[репозитория crosspoint-reader](https://github.com/crosspoint-reader/crosspoint-reader).
 
 ```bash
 node --check fb2-to-epub.crosspoint-plugin/plugin.js
