@@ -1,9 +1,9 @@
 {
   "name": "fb2-to-epub",
-  "title": "FB2 → EPUB",
-  "description": "Convert FB2 and FB2.ZIP books to EPUB in the connected browser",
+  "title": "FB2 to EPUB",
+  "description": "Convert FB2 and FB2.ZIP books to EPUB in the connected browser and upload them to /books (all CrossPoint 2.1.0 devices)",
   "mount": "settings",
-  "version": "0.1.0",
+  "version": "0.5.0",
   "author": "MultiTool",
   "compatibility": {
     "firmware_family": ["crosspoint"],
