@@ -794,7 +794,8 @@
         blob: blob,
         filename: slugify(title) + '.epub',
         title: title,
-        author: author
+        author: author,
+        authors: authors
       };
     });
   }

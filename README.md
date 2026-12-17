@@ -28,7 +28,8 @@ Main flows:
      → 'Add books from this device': pick or drag&drop .fb2 / .fb2.zip
      → browser reads the file, converts (fb2.js + JSZip)
      → optional: firmware's built-in optimizer (/js/epub-optimizer.js)
-     → POST /upload?path=/books&overwrite=1  (/books is created if missing)
+     → POST /upload?path=/books  (/books is created if missing; name collisions
+       get " (2)", " (3)"… — existing files are never overwritten)
 
 2. Batch conversion of books already on the reader
    'Convert books already on the reader' lists .fb2/.fb2.zip from a folder
@@ -36,7 +37,7 @@ Main flows:
    with a shared progress bar; results are written next to the source.
 
 3. External automation
-   the 'convert' action (args: {path, dest?, optimize?}) is registered via
+   the 'convert' action (args: {path, dest?, optimize?, nameMode?}) is registered via
    api.registerAction and can run from the job queue (POST /api/plugin-jobs
    + /plugins-run).
 ```
@@ -112,16 +113,17 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
 6. **Read/write via standard same-origin web-server endpoints**
    (`/api/files`, `/download`, `/upload`, `/mkdir`), not `api.writeFile`
    (256 KB limit). Book size is unlimited: EPUB is built in the browser and
-   written via `POST /upload` to `/books` (created via `POST /mkdir`,
-   `overwrite=1`). Batches run sequentially with a progress bar `(i/N) name —
-   stage`.
+   written via `POST /upload` to `/books` (created via `POST /mkdir`); the
+   plugin never sends `overwrite=1`. Batches run sequentially with a progress
+   bar `(i/N) name — stage`.
 
 7. **Upload to SD via WebSocket (port 81) with HTTP fallback.**
    On X4 (ESP32-C3) HTTP upload is slow, and the built-in File Manager uploads
    over WS (port 81, protocol `START:name:size:folder → READY → 4 KB chunks →
-   DONE/ERROR`). The plugin uses this fast path for new files; if WS is
-   unavailable, busy, or the file already exists (WS never overwrites), it
-   automatically falls back to `POST /upload?path=…&overwrite=1`. Upload
+   DONE/ERROR`). The plugin uses this fast path for new files; if the file
+   name is already taken, the next ` (2)`, ` (3)`… suffix is tried; if WS is
+   unavailable, it automatically falls back to `POST /upload?path=…` (without
+   overwrite) with the same suffix retry on "File already exists". Upload
    progress feeds the shared progress bar.
 
 8. **Optimizer settings same as File Manager.** In the plugin panel: JPEG
@@ -155,14 +157,31 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
 10. **Plain JS, no build step**: updating = replacing the folder on the SD card;
     `fb2.js` is loaded via `api.pluginFile('fb2.js')`.
 
+11. **File naming.** A "File name:" select offers three modes:
+    - **Title — Author** (default, like the original File Manager metadata
+      rename): `Title - Author.epub` from the FB2 `<book-title>` and the
+      first `<author>`; sanitized like `sanitizeMetadataFilenamePart`
+      (NFC, invalid chars → space, trim dots/spaces, base ≤ 180 chars with
+      word-boundary trim); if the title is missing, fb2.js supplies `Untitled`;
+    - **Title only**: `slugify(book-title)` from `fb2.js`;
+    - **Source file name**: the source `.fb2` / `.fb2.zip` name (extension
+      stripped, FAT-safe, NFC, fallback to the title slug).
+    If a file with the same name already exists (checked case-insensitively
+    against `/api/files` and tracks the batch), a suffix ` (2)`, ` (3)`… is
+    appended before `.epub` — like `reserveAvailableUploadFilename` in File
+    Manager. Nothing is overwritten. The job action accepts `nameMode`
+    (`title-author` | `title` | `source`; `keepName: true` is treated as
+    `source`).
+
 ## Known limitations
 
 - The device web server must be active (File Transfer / STA Wi-Fi) and the
   hosting page open in the browser while conversion/batch runs.
 - The whole file is held in browser memory; 10–20 MB is fine.
 - The optimizer relies on internal `FilesPage.html` names (not a public
-  contract). If the firmware renames them, the optimization step is silently
-  skipped (the book is uploaded as-is).
+  contract). If the firmware renames them, the optimizer fails; the error is
+  reported in the status and the file is not uploaded (uncheck "Optimize EPUB
+  for e-ink" to upload the EPUB as-is).
 - Image optimization on a phone for large books can take a noticeable time;
   graphics are processed on canvas, so a full browser is required.
 - Footnotes work where the FB2 has correct `id` anchors; complex styles and
@@ -180,7 +199,7 @@ Plugin Hub: the repository follows the automatic-discovery contract — public
 repo, GitHub topic `crosspoint-plugin`, exactly one direct-child
 `<plugin-id>.crosspoint-plugin/` payload folder whose stem matches
 `manifest.json -> name`, explicit `files`, and a non-draft, non-prerelease
-Release whose tag matches the manifest version (`v0.7.0`). Plugin Hub reads
+Release whose tag matches the manifest version (`v0.8.0`). Plugin Hub reads
 the payload from the Release tag, so publish a new version + Release for every
 runtime change.
 

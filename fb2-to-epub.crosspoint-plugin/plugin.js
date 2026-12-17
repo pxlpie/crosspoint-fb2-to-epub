@@ -48,6 +48,7 @@
       convert_upload: 'Convert & upload', convert_upload_n: 'Convert & upload ({n})',
       dest: 'Upload to folder:',
       optimize: 'Optimize EPUB for e-ink in this browser (built-in firmware optimizer)',
+      opt_toggle: 'Optimization settings',
       opt_quality: 'JPEG quality', opt_device: 'Target device',
       dev_auto: 'Auto (detected)', dev_x4: 'X4 (480×800)', dev_x3: 'X3 (528×792)',
       opt_img: 'Image options', rot_cw: '↻ CW', rot_ccw: '↺ CCW',
@@ -69,7 +70,11 @@
       stage_uploading: 'uploading…', stage_uploading_pct: 'uploading {pct}%',
       stage_done: 'done',
       done_summary: 'Done: {ok} converted, {fail} failed',
-      optimizer_failed: 'EPUB optimizer failed: {msg}'
+      optimizer_failed: 'EPUB optimizer failed: {msg}',
+      name_mode_label: 'File name:',
+      name_title_author: 'Title — Author',
+      name_title: 'Title only',
+      name_source: 'Source file name',
     },
     ru: {
       desc: 'Конвертация FB2 / FB2.ZIP в EPUB в этом браузере с загрузкой на ридер.',
@@ -80,6 +85,7 @@
       convert_upload: 'Конвертировать и загрузить', convert_upload_n: 'Конвертировать и загрузить ({n})',
       dest: 'Папка на ридере:',
       optimize: 'Оптимизировать EPUB под e-ink в браузере (встроенный оптимизатор прошивки)',
+      opt_toggle: 'Настройки оптимизации',
       opt_quality: 'Качество JPEG', opt_device: 'Целевое устройство',
       dev_auto: 'Авто (определено)', dev_x4: 'X4 (480×800)', dev_x3: 'X3 (528×792)',
       opt_img: 'Параметры изображений', rot_cw: '↻ по часовой', rot_ccw: '↺ против часовой',
@@ -101,7 +107,11 @@
       stage_uploading: 'загрузка…', stage_uploading_pct: 'загрузка {pct}%',
       stage_done: 'готово',
       done_summary: 'Готово: сконвертировано {ok}, ошибок {fail}',
-      optimizer_failed: 'Ошибка оптимизатора EPUB: {msg}'
+      optimizer_failed: 'Ошибка оптимизатора EPUB: {msg}',
+      name_mode_label: 'Имя файла:',
+      name_title_author: 'Название — Автор',
+      name_title: 'Только название',
+      name_source: 'Исходное имя файла',
     }
   };
   var LANG_KEY = 'crosspoint.fb2toepub.lang';
@@ -410,20 +420,10 @@
       ensuredDirs[dir] = true;
     }
 
-    async function uploadEpubTo(destDir, blob, filename) {
-      await ensureDir(destDir);
-      var form = new FormData();
-      form.append('file', blob, filename);
-      var r = await fetch('/upload?path=' + encodeURIComponent(destDir) + '&overwrite=1', { method: 'POST', body: form });
-      var text = await r.text();
-      if (!r.ok) throw new Error('/upload ' + r.status + ': ' + (text || 'write failed'));
-      return (destDir === '/' ? '' : destDir) + '/' + filename;
-    }
-
     // ----------------------------------------------------------------
     // Загрузка на SD: WebSocket (порт 81, быстрый путь для X4) с откатом
-    // на HTTP /upload. WS не перезаписывает существующий файл — тогда
-    // пробуем HTTP с overwrite=1.
+    // на HTTP /upload. При занятом имени подбирается суффикс « (2)»,
+    // « (3)»…; overwrite не используется никогда.
     // ----------------------------------------------------------------
     function wsUrl() {
       var loc = window.location;
@@ -481,25 +481,116 @@
       });
     }
 
-    async function uploadEpubTo(destDir, blob, filename, onProgress) {
-      await ensureDir(destDir);
-      // 1) быстрый путь — WebSocket (только новый файл)
-      try {
-        await uploadViaWebSocket(blob, filename, destDir, onProgress);
-        return (destDir === '/' ? '' : destDir) + '/' + filename;
-      } catch (e) {
-        // WS недоступен/занят/файл уже есть — откатываемся на HTTP
-        console.warn('WS upload failed, falling back to HTTP:', e && e.message);
+    // ----------------------------------------------------------------
+    // Имена файлов: исходное имя / slugify(title), суффикс « (2)», « (3)»…
+    // при коллизии, без перезаписи (как reserveAvailableUploadFilename
+    // в File Manager).
+    // ----------------------------------------------------------------
+    function sanitizeBaseName(name) {
+      var n = String(name || '').normalize('NFC').split('/').pop();
+      n = n.replace(/\.(fb2\.zip|fb2|zip|epub)$/i, '');
+      n = n.replace(/[\u0000-\u001f<>:"\/\\|?*]+/g, '').replace(/\s+/g, ' ').trim();
+      n = n.replace(/[. ]+$/g, '');
+      if (n.length > 80) n = n.substring(0, 80).trim();
+      return n;
+    }
+    // Как sanitizeMetadataFilenamePart / buildMetadataFilename из
+    // epub-optimizer.js прошивки: «Title - Author.epub» (без расширения).
+    function sanitizeMetaPart(value) {
+      var text = String(value || '').replace(/\s+/g, ' ').trim();
+      try { text = text.normalize('NFC'); } catch (e) { /* keep */ }
+      return text
+        .replace(/[<>:"\/\\|?*\x00-\x1F]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .replace(/^[. ]+/, '')
+        .replace(/[. ]+$/, '')
+        .trim();
+    }
+    function buildTitleAuthorBase(title, author) {
+      title = sanitizeMetaPart(title);
+      author = sanitizeMetaPart(author);
+      if (!title) return '';
+      var base = author ? title + ' - ' + author : title;
+      if (base.length > 180) {
+        base = base.substring(0, 180).replace(/\s+\S*$/g, '').trim() || base.substring(0, 180).trim();
       }
-      // 2) откат — HTTP /upload с overwrite=1 (заменяет существующий файл)
+      return base;
+    }
+    function splitEpubName(name) {
+      var m = /^(.*?)(\.epub)$/i.exec(String(name || ''));
+      return m ? [m[1], m[2]] : [String(name || 'book'), '.epub'];
+    }
+    function normNameKey(name) { return String(name || '').normalize('NFC').toLowerCase(); }
+    function isNameTaken(set, name) { return set.has(normNameKey(name)); }
+    function addName(set, name) { set.add(normNameKey(name)); }
+    function isFileExistsError(e) {
+      var m = String((e && e.message) || e || '').toLowerCase();
+      return m.indexOf('file already exists') >= 0 || m.indexOf('folder with this name') >= 0;
+    }
+    async function fetchDirNames(destDir) {
+      var names = new Set();
+      try {
+        var r = await fetch('/api/files?path=' + encodeURIComponent(destDir || '/'));
+        if (r.ok) {
+          var items = await r.json();
+          if (Array.isArray(items)) {
+            items.forEach(function (it) { if (it && it.name) addName(names, it.name); });
+          }
+        }
+      } catch (e) { /* пустой набор — коллизии разрулит сервер */ }
+      return names;
+    }
+    async function httpUploadNoOverwrite(destDir, blob, filename) {
       var form = new FormData();
       form.append('file', blob, filename);
-      if (onProgress) onProgress(0.05);
-      var r = await fetch('/upload?path=' + encodeURIComponent(destDir) + '&overwrite=1', { method: 'POST', body: form });
-      var text = await r.text();
-      if (!r.ok) throw new Error('/upload ' + r.status + ': ' + (text || 'write failed'));
-      if (onProgress) onProgress(1);
+      var r = await fetch('/upload?path=' + encodeURIComponent(destDir), { method: 'POST', body: form });
+      var text = '';
+      try { text = await r.text(); } catch (e) {}
+      if (!r.ok) throw new Error(text || ('/upload ' + r.status));
       return (destDir === '/' ? '' : destDir) + '/' + filename;
+    }
+
+    // WS (быстро) → при «File already exists» берём следующий суффикс;
+    // если WS недоступен — HTTP /upload без overwrite, тоже с перебором.
+    async function uploadWithUniqueName(destDir, blob, baseName, names, onProgress) {
+      await ensureDir(destDir);
+      if (!names) names = await fetchDirNames(destDir);
+      var parts = splitEpubName(baseName + '.epub');
+      var base = parts[0], ext = parts[1];
+      var counter = 1;
+      function nextFree() {
+        var cand;
+        do {
+          cand = counter === 1 ? base + ext : base + ' (' + counter + ')' + ext;
+          counter++;
+        } while (isNameTaken(names, cand));
+        addName(names, cand);
+        return cand;
+      }
+      var wsOK = true;
+      var candidate = nextFree();
+      for (var guard = 0; guard < 200; guard++) {
+        if (wsOK) {
+          try {
+            await uploadViaWebSocket(blob, candidate, destDir, onProgress);
+            return { dest: (destDir === '/' ? '' : destDir) + '/' + candidate, filename: candidate };
+          } catch (e) {
+            if (isFileExistsError(e)) { candidate = nextFree(); continue; }
+            console.warn('WS upload failed, falling back to HTTP:', e && e.message);
+            wsOK = false;
+          }
+        }
+        try {
+          if (onProgress) onProgress(0.05);
+          var destPath = await httpUploadNoOverwrite(destDir, blob, candidate);
+          if (onProgress) onProgress(1);
+          return { dest: destPath, filename: candidate };
+        } catch (e2) {
+          if (isFileExistsError(e2)) { candidate = nextFree(); continue; }
+          throw e2;
+        }
+      }
+      throw new Error('Could not find a free file name');
     }
 
     // ---------- 1) Состояния картинок по правилам File Manager ----------
@@ -606,7 +697,7 @@
     }
 
     // Один файл: чтение → (распаковка) → FB2→EPUB → (оптимизация) → запись.
-    async function processTask(task, destDir, optimize, report, optSettings) {
+    async function processTask(task, destDir, optimize, report, optSettings, naming) {
       await ensureDeps();
       report(0.05, L('stage_reading'));
       var ab = await task.read();
@@ -635,12 +726,25 @@
           throw new Error(L('optimizer_failed', { msg: (e && e.message) || e }));
         }
       }
+      // Имя результата: «Название — Автор» (как в оригинале), «Только
+      // название» (slugify из fb2.js) или исходное имя .fb2/.fb2.zip;
+      // при совпадении — суффикс « (2)», « (3)»…
+      var baseName = res.filename.replace(/\.epub$/i, '');
+      var nameMode = (naming && naming.nameMode) || 'title-author';
+      if (nameMode === 'source') {
+        var srcBase = sanitizeBaseName(task.name);
+        if (srcBase) baseName = srcBase;
+      } else if (nameMode === 'title-author') {
+        var authors = res.authors || (res.author ? [res.author] : []);
+        var taBase = buildTitleAuthorBase(res.title, authors[0] || '');
+        if (taBase) baseName = taBase;
+      } // 'title' — оставляем slugify(title) из fb2.js
       report(0.88, L('stage_uploading'));
-      var dest = await uploadEpubTo(destDir, outBlob, res.filename, function (frac) {
+      var up = await uploadWithUniqueName(destDir, outBlob, baseName, naming && naming.reserved, function (frac) {
         report(0.88 + 0.12 * frac, L('stage_uploading_pct', { pct: Math.round(frac * 100) }));
       });
       report(1, L('stage_done'));
-      return { dest: dest, filename: res.filename, title: res.title };
+      return { dest: up.dest, filename: up.filename, title: res.title };
     }
 
     // Действие для внешней автоматизации (рез-т < 192 байт JSON).
@@ -648,10 +752,14 @@
       if (!args || !args.path) throw new Error('missing args.path');
       var destDir = args.dest ? String(args.dest) : DEFAULT_DEST;
       var optimize = args.optimize === true || args.optimize === 1;
+      var nameMode = (args.nameMode === 'title' || args.nameMode === 'source' || args.nameMode === 'title-author')
+        ? args.nameMode
+        : ((args.keepName === true || args.keepName === 1) ? 'source' : 'title-author');
+      var names = await fetchDirNames(destDir);
       var res = await processTask({
         name: String(args.path).split('/').pop(),
         read: function () { return fetchAsBuffer(String(args.path)); }
-      }, destDir, optimize, function () {}, defaultOptSettings());
+      }, destDir, optimize, function () {}, defaultOptSettings(), { nameMode: nameMode, reserved: names });
       return { dest: res.dest };
     });
 
@@ -685,6 +793,11 @@
         '.fb2x .fb2x-check input { width: 18px !important; height: 18px; margin: 0; flex: 0 0 auto; }',
         '.fb2x .fb2x-panel { border: 1px solid var(--border-color, #dde3ea); border-radius: 8px; padding: 10px 12px; margin: 6px 0 10px; font-size: 14px; min-width: 0; }',
         '.fb2x .fb2x-panel.fb2x-disabled { opacity: .5; }',
+        '.fb2x .fb2x-details { margin: 6px 0 10px; }',
+        '.fb2x .fb2x-details > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 6px 2px; font-size: 15px; font-weight: 600; user-select: none; }',
+        '.fb2x .fb2x-details > summary::-webkit-details-marker { display: none; }',
+        '.fb2x .fb2x-details > summary::before { content: "\\25B8"; display: inline-block; width: 14px; text-align: center; font-size: 12px; color: var(--muted-color, #8a8f98); }',
+        '.fb2x .fb2x-details[open] > summary::before { content: "\\25BE"; }',
         '.fb2x .fb2x-sec { margin: 8px 0; min-width: 0; }',
         '.fb2x .fb2x-sec-title { font-weight: 600; margin-bottom: 4px; }',
         '.fb2x .fb2x-radio { display: flex; flex-wrap: wrap; gap: 6px 14px; }',
@@ -701,6 +814,7 @@
         '  .fb2x { padding: 0; }',
         '  .fb2x .fb2x-panel { padding: 8px 10px; }',
         '  .fb2x .fb2x-row > label { flex-basis: 100%; }',
+        '  .fb2x .fb2x-details > summary { min-height: 44px; font-size: 16px; }',
         '}'
       ].join('\n');
       document.head.appendChild(st);
@@ -875,6 +989,25 @@
     optsRow.appendChild(destLabel);
     sec1.appendChild(optsRow);
 
+    // Имя результата: «Название — Автор» (как в оригинале), «Только
+    // название» или исходное имя .fb2/.fb2.zip
+    var nameRow = document.createElement('div');
+    nameRow.className = 'fb2x-row';
+    var nameLabel = document.createElement('label');
+    var nameLabelText = document.createElement('span');
+    bindText(nameLabelText, 'name_mode_label');
+    nameLabel.appendChild(nameLabelText);
+    var nameSel = document.createElement('select');
+    [['title-author', L('name_title_author')], ['title', L('name_title')], ['source', L('name_source')]].forEach(function (o) {
+      var opt = document.createElement('option');
+      opt.value = o[0]; opt.textContent = o[1];
+      if (o[0] === 'title-author') opt.selected = true;
+      nameSel.appendChild(opt);
+    });
+    nameLabel.appendChild(wrapSelect(nameSel));
+    nameRow.appendChild(nameLabel);
+    sec1.appendChild(nameRow);
+
     // --- Панель настроек встроенного оптимизатора EPUB (как в File Manager) ---
     var optRow = document.createElement('label');
     optRow.className = 'fb2x-check';
@@ -892,9 +1025,16 @@
     optRow.appendChild(optLabel);
     sec1.appendChild(optRow);
 
+    var optDetails = document.createElement('details');
+    optDetails.className = 'fb2x-details';
+    var optSummary = document.createElement('summary');
+    optSummary.textContent = L('opt_toggle');
+    optDetails.appendChild(optSummary);
+
     var optPanel = document.createElement('div');
     optPanel.className = 'fb2x-panel';
-    sec1.appendChild(optPanel);
+    optDetails.appendChild(optPanel);
+    sec1.appendChild(optDetails);
 
     // Если оптимизация выключена — все её настройки недоступны для клика.
     function syncOptControls() {
@@ -1024,10 +1164,12 @@
       };
     }
 
-    async function runBatch(tasks, destDir, optimize) {
+    async function runBatch(tasks, destDir, optimize, nameMode) {
       if (busy || !tasks.length) return;
       setBusy(true);
       status.style.color = '#2c3e50';
+      var names = await fetchDirNames(destDir);
+      var naming = { nameMode: nameMode || 'title-author', reserved: names };
       var ok = 0;
       var failed = [];
       for (var i = 0; i < tasks.length; i++) {
@@ -1036,7 +1178,7 @@
           setProgress(i / tasks.length, L('batch_line', { i: i + 1, n: tasks.length, name: t.name, stage: L('stage_reading') }));
           await processTask(t, destDir, optimize, function (frac, stage) {
             setProgress((i + frac) / tasks.length, L('batch_line', { i: i + 1, n: tasks.length, name: t.name, stage: stage }));
-          }, readOptSettings());
+          }, readOptSettings(), naming);
           ok++;
         } catch (e) {
           failed.push(t.name + ': ' + ((e && e.message) || e));
@@ -1055,7 +1197,7 @@
       var tasks = localFiles.map(function (item) {
         return { name: item.name, read: function () { return item.file.arrayBuffer(); } };
       });
-      runBatch(tasks, dest, optCheck.checked).then(function () {
+      runBatch(tasks, dest, optCheck.checked, nameSel.value).then(function () {
         localFiles = [];
         renderLocalList();
       });
@@ -1094,7 +1236,7 @@
       var tasks = files.map(function (f) {
         return { name: f.name, read: function () { return fetchAsBuffer(f.path); } };
       });
-      runBatch(tasks, folder, optCheck.checked);
+      runBatch(tasks, folder, optCheck.checked, nameSel.value);
     });
     sec2.appendChild(convertAllBtn);
     card.appendChild(sec2);
@@ -1133,7 +1275,7 @@
           var span = document.createElement('span');
           span.textContent = f.name;
           var btn = makeButton(L('convert'), function () {
-            runBatch([{ name: f.name, read: function () { return fetchAsBuffer(f.path); } }], folder, optCheck.checked);
+            runBatch([{ name: f.name, read: function () { return fetchAsBuffer(f.path); } }], folder, optCheck.checked, nameSel.value);
           });
           el.appendChild(span);
           el.appendChild(btn);
