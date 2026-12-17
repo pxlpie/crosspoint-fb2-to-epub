@@ -52,10 +52,11 @@
       dev_auto: 'Auto (detected)', dev_x4: 'X4 (480×800)', dev_x3: 'X3 (528×792)',
       opt_img: 'Image options', rot_cw: '↻ CW', rot_ccw: '↺ CCW',
       grayscale: 'True-grayscale', autocrop: 'Auto-crop margins',
+      autocrop_on: 'Trim margins', autocrop_desc: 'Trim uniform borders and scale image content to fit',
       opt_overlap: 'Min overlap',
       opt_mode: 'Image mode (split / rotate)',
       mode_normal: 'Normal', mode_h: 'H-Split', mode_v: 'V-Split',
-      mode_rotate: 'Rotate & fit', mode_auto: 'Auto (wide only)',
+      mode_rotate: 'Rotate & fit', mode_auto: 'Auto (smart)',
       sec2: 'Convert books already on the reader',
       refresh: 'Refresh', convert_all: 'Convert all', convert: 'Convert',
       no_books: 'No FB2 books in {folder}',
@@ -67,7 +68,8 @@
       stage_optimizing: 'optimizing…', stage_optimizing_pct: 'optimizing {pct}%',
       stage_uploading: 'uploading…', stage_uploading_pct: 'uploading {pct}%',
       stage_done: 'done',
-      done_summary: 'Done: {ok} converted, {fail} failed'
+      done_summary: 'Done: {ok} converted, {fail} failed',
+      optimizer_failed: 'EPUB optimizer failed: {msg}'
     },
     ru: {
       desc: 'Конвертация FB2 / FB2.ZIP в EPUB в этом браузере с загрузкой на ридер.',
@@ -81,11 +83,12 @@
       opt_quality: 'Качество JPEG', opt_device: 'Целевое устройство',
       dev_auto: 'Авто (определено)', dev_x4: 'X4 (480×800)', dev_x3: 'X3 (528×792)',
       opt_img: 'Параметры изображений', rot_cw: '↻ по часовой', rot_ccw: '↺ против часовой',
-      grayscale: 'Ч/б (True-grayscale)', autocrop: 'Обрезать поля (Auto-crop)',
+      grayscale: 'Ч/б (True-grayscale)', autocrop: 'Auto-crop margins',
+      autocrop_on: 'Обрезать поля', autocrop_desc: 'Обрезать однотонные поля и вписать изображение в экран',
       opt_overlap: 'Мин. перекрытие',
       opt_mode: 'Режим картинок (разрез / поворот)',
       mode_normal: 'Обычный', mode_h: 'H-Split (гор.)', mode_v: 'V-Split (верт.)',
-      mode_rotate: 'Повернуть и вписать', mode_auto: 'Авто (только широкие)',
+      mode_rotate: 'Повернуть и вписать', mode_auto: 'Авто (умный)',
       sec2: 'Конвертировать книги, уже лежащие на ридере',
       refresh: 'Обновить', convert_all: 'Конвертировать все', convert: 'Конвертировать',
       no_books: 'В папке {folder} нет книг FB2',
@@ -97,7 +100,8 @@
       stage_optimizing: 'оптимизация…', stage_optimizing_pct: 'оптимизация {pct}%',
       stage_uploading: 'загрузка…', stage_uploading_pct: 'загрузка {pct}%',
       stage_done: 'готово',
-      done_summary: 'Готово: сконвертировано {ok}, ошибок {fail}'
+      done_summary: 'Готово: сконвертировано {ok}, ошибок {fail}',
+      optimizer_failed: 'Ошибка оптимизатора EPUB: {msg}'
     }
   };
   var LANG_KEY = 'crosspoint.fb2toepub.lang';
@@ -213,6 +217,7 @@
     var DEFAULT_PROFILE = DEVICE_PROFILES.X4;
     var detectedDevice = 'X4';
     var deviceStatus = null;   // ответ /api/status (кэш)
+    var protectedCropPaths = new Set();  // autoCropProtectedPaths из File Manager
 
     function normalizeDeviceKey(name) {
       var raw = String(name || '').trim();
@@ -245,8 +250,12 @@
       window.MAX_WIDTH = profile.width;
       window.MAX_HEIGHT = profile.height;
       window.JPEG_QUALITY = Number(opts.quality) || 85;
-      window.ENABLE_GRAYSCALE = opts.grayscale !== false;
+      window.ENABLE_GRAYSCALE = true;  // как в File Manager: для e-ink всегда ч/б
       window.ENABLE_AUTO_CROP = !!opts.autoCrop;
+      // Оптимизатор 2.1.0 в shouldSkipAutoCrop читает autoCropProtectedPaths
+      // (в File Manager — Set путей обложек/разделителей, которые нельзя
+      // обрезать). Без этого глобала auto-crop падал с ReferenceError.
+      window.autoCropProtectedPaths = protectedCropPaths;
       window.HANDEDNESS = opts.handedness === 'left' ? 'left' : 'right';
       window.OVERLAP_PERCENT = Number(opts.overlap) || 5;
       // Модель устройства влияет на оптимизатор шрифтов в 2.1.0:
@@ -260,21 +269,16 @@
       window.MAX_DEVICE_FONT_FACE_BODY = maxFont;
       window.MAX_DEVICE_FONT_FACE_HREF = 2048;
       window.MAX_FONT_FACE_HREF = 2048;
-      // Состояние картинок (0 Normal, 1 H-Split, 2 V-Split, 3 Rotate):
-      // 'none' — все 0, 'hsplit'/'vsplit'/'rotate' — все ненулевые,
-      // 'landscape-rotate' — «умное» правило File Manager для широких картинок.
+      // Состояние картинок (0 Normal, 1 H-Split, 2 V-Split, 3 Rotate) —
+      // карта считается заранее (computeSmartImageStates) по тем же правилам,
+      // что и «применить ко всем» в File Manager: только подходящие по
+      // размерам картинки, обложки/разделители/tiny заблокированы.
       window.imageStates = {};
       window._imgMode = opts.imageMode || 'none';
       window._imgStateByPath = opts.map || {};
       window.getImageState = function (imagePath) {
-        // обложку не режем и не поворачиваем (как cover в image picker)
-        if (/(^|\/)cover[^\/]*\.(jpe?g|png|gif|webp)$/i.test(imagePath)) return 0;
-        var mode = window._imgMode;
-        if (mode === 'hsplit') return 1;
-        if (mode === 'vsplit') return 2;
-        if (mode === 'rotate') return 3;
-        if (mode === 'landscape-rotate') return window._imgStateByPath[imagePath] || 0;
-        return 0;
+        if (/(^|\/)(cover|thumbnail|thumb|icon)[^\/]*\.(jpe?g|png|gif|webp|bmp)$/i.test(imagePath)) return 0;
+        return window._imgStateByPath[imagePath] || 0;
       };
       window.operationCancelled = false;
       window.isBatchMode = true;        // не пытаться авто-экспортировать лог
@@ -338,6 +342,14 @@
 
     async function optimizeEpub(blob, filename, opts, onPct) {
       await ensureOptimizer();
+      protectedCropPaths = new Set();
+      if (opts && opts.autoCrop) {
+        // Защищаем обложку (cover-image из OPF), как это делает File Manager.
+        try {
+          if (opts._covers) protectedCropPaths = new Set(opts._covers);
+          else protectedCropPaths = await detectCoverPaths(await window.JSZip.loadAsync(blob));
+        } catch (e) { /* защита не критична */ }
+      }
       applyOptimizerSettings(opts || {});
       window.operationCancelled = false;
       if (window.conversionStats) {
@@ -490,25 +502,74 @@
       return (destDir === '/' ? '' : destDir) + '/' + filename;
     }
 
-    // «Умное» авто-состояние картинок, как в File Manager:
-    // 0 — вписывается в экран, 3 — широкая и не влезает, 1 — широкая,
-    // влезает по ширине (H-Split), 2 — портретная высокая (V-Split).
-    function autoImageState(w, h, maxW, maxH) {
-      if (w <= maxW && h <= maxH) return 0;
+    // ---------- 1) Состояния картинок по правилам File Manager ----------
+    // Пути обложек (cover-image) из OPF — их нельзя ни резать, ни авто-обр.
+    async function detectCoverPaths(zip) {
+      var covers = new Set();
+      try {
+        var opfFile = zip.file('OEBPS/content.opf');
+        if (!opfFile) {
+          zip.forEach(function (rel, e) {
+            if (!opfFile && !e.dir && /\.opf$/i.test(rel)) opfFile = zip.file(rel);
+          });
+        }
+        if (!opfFile) return covers;
+        var opfText = await opfFile.async('string');
+        var base = opfFile.name && opfFile.name.lastIndexOf('/') >= 0
+          ? opfFile.name.substring(0, opfFile.name.lastIndexOf('/') + 1) : '';
+        var re = /<item\b[^>]*>/g, m;
+        while ((m = re.exec(opfText))) {
+          if (/properties="[^"]*cover-image/.test(m[0])) {
+            var hm = /\bhref="([^"]+)"/.exec(m[0]);
+            if (hm) {
+              var href = hm[1].replace(/^\.?\//, '');
+              try { href = decodeURIComponent(href); } catch (e) { /* keep */ }
+              covers.add(base + href);
+            }
+          }
+        }
+      } catch (e) { /* ignore */ }
+      return covers;
+    }
+
+    // Файлы-разделители/орнаменты — облегчённая эвристика File Manager
+    // (без попиксельной проверки симметрии): мелкие + имя/пропорции.
+    function isSeparatorLike(name, w, h) {
+      var small = h < 150 || w < 150;
+      if (!small) return false;
+      if (/(separator|divider|ornament|break|flourish|scene|divid|decor|(^|[\/_.-])sep([\/_.-]|$))/i.test(String(name || ''))) return true;
+      var aspect = w / (h || 1);
+      if (aspect > 10 || aspect < 0.1) return true;
+      if (w < 10 || h < 10) return true;
+      return false;
+    }
+
+    // Совместимость с правилами applyStateToAll из FilesPage:
+    //   canHSplit — landscape && width >= MAX_HEIGHT && !fitsScreen
+    //   canVSplit — height >= MAX_HEIGHT && !fitsScreen
+    //   Rotate    — landscape && !fitsScreen
+    function pickImageState(mode, w, h, maxW, maxH) {
+      var fits = (w <= maxW && h <= maxH);
+      if (fits) return 0;
       var landscape = w > h;
-      if (landscape) {
-        if (w > maxW || h > maxH) return 3; // Rotate & fit
-        if (w >= maxH) return 1;            // H-Split
-      } else if (h >= maxH) {
-        return 2;                           // V-Split
+      var canHSplit = landscape && w >= maxH;
+      var canVSplit = h >= maxH;
+      if (mode === 'hsplit') return canHSplit ? 1 : 0;
+      if (mode === 'vsplit') return canVSplit ? 2 : 0;
+      if (mode === 'rotate') return landscape ? 3 : 0;
+      if (mode === 'landscape-rotate') {
+        if (landscape) return canHSplit ? 1 : 3; // широкие: H-Split, иначе Rotate
+        return canVSplit ? 2 : 0;                 // портретные высокие: V-Split
       }
       return 0;
     }
 
-    async function computeSmartImageStates(blob) {
-      var out = {};
+    async function computeSmartImageStates(blob, mode) {
+      var states = {};
+      var covers = new Set();
       try {
         var zip = await window.JSZip.loadAsync(blob);
+        covers = await detectCoverPaths(zip);
         var files = [];
         zip.forEach(function (rel, entry) {
           if (!entry.dir && /\.(png|jpe?g|gif|webp|bmp)$/i.test(rel)) files.push(rel);
@@ -524,19 +585,24 @@
               resolve();
             }
             img.onload = function () {
-              out[rel] = autoImageState(img.width, img.height, window.MAX_WIDTH, window.MAX_HEIGHT);
+              var w = img.width, h = img.height;
+              var locked = covers.has(rel) ||
+                /(^|\/)(cover|thumbnail|thumb|icon)[^\/]*\.(jpe?g|png|gif|webp|bmp)$/i.test(rel) ||
+                (w < 200 && h < 200) ||
+                isSeparatorLike(rel, w, h);
+              states[rel] = locked ? 0 : pickImageState(mode, w, h, window.MAX_WIDTH, window.MAX_HEIGHT);
               finish();
             };
-            img.onerror = finish;
-            setTimeout(finish, 3000);
+            img.onerror = function () { states[rel] = 0; finish(); };
+            setTimeout(function () { states[rel] = 0; finish(); }, 3000);
             zip.file(rel).async('uint8array').then(function (u8) {
               url = URL.createObjectURL(new Blob([u8]));
               img.src = url;
-            }).catch(finish);
+            }).catch(function () { states[rel] = 0; finish(); });
           });
         }));
       } catch (e) { /* пустая карта — все Normal */ }
-      return out;
+      return { states: states, covers: covers };
     }
 
     // Один файл: чтение → (распаковка) → FB2→EPUB → (оптимизация) → запись.
@@ -553,17 +619,20 @@
         report(0.48, L('stage_optimizing'));
         try {
           var set = optSettings || defaultOptSettings();
-          if (set.imageMode === 'landscape-rotate') {
-            await ensureOptimizer();
-            applyOptimizerSettings(set); // профиль устройства для расчёта
-            set.map = await computeSmartImageStates(outBlob);
+          await ensureOptimizer();
+          applyOptimizerSettings(set); // профиль/размеры для расчёта состояний
+          if (set.imageMode && set.imageMode !== 'none') {
+            var imgInfo = await computeSmartImageStates(outBlob, set.imageMode);
+            set.map = imgInfo.states;
+            set._covers = imgInfo.covers;
           }
           outBlob = await optimizeEpub(res.blob, res.filename, set, function (pct) {
             report(0.48 + 0.36 * Math.max(0, Math.min(100, pct)) / 100, L('stage_optimizing_pct', { pct: Math.round(pct) }));
           });
         } catch (e) {
-          console.warn('EPUB optimizer failed, keeping original:', e);
-          outBlob = res.blob;
+          // Ошибку не глотаем молча: файл не загружается, причина — в статусе.
+          console.warn('EPUB optimizer failed:', e);
+          throw new Error(L('optimizer_failed', { msg: (e && e.message) || e }));
         }
       }
       report(0.88, L('stage_uploading'));
@@ -615,6 +684,7 @@
         '.fb2x .fb2x-check { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; cursor: pointer; font-size: 15px; }',
         '.fb2x .fb2x-check input { width: 18px !important; height: 18px; margin: 0; flex: 0 0 auto; }',
         '.fb2x .fb2x-panel { border: 1px solid var(--border-color, #dde3ea); border-radius: 8px; padding: 10px 12px; margin: 6px 0 10px; font-size: 14px; min-width: 0; }',
+        '.fb2x .fb2x-panel.fb2x-disabled { opacity: .5; }',
         '.fb2x .fb2x-sec { margin: 8px 0; min-width: 0; }',
         '.fb2x .fb2x-sec-title { font-weight: 600; margin-bottom: 4px; }',
         '.fb2x .fb2x-radio { display: flex; flex-wrap: wrap; gap: 6px 14px; }',
@@ -826,6 +896,15 @@
     optPanel.className = 'fb2x-panel';
     sec1.appendChild(optPanel);
 
+    // Если оптимизация выключена — все её настройки недоступны для клика.
+    function syncOptControls() {
+      var disabled = !optCheck.checked;
+      optPanel.classList.toggle('fb2x-disabled', disabled);
+      var controls = optPanel.querySelectorAll('input, select');
+      for (var i = 0; i < controls.length; i++) controls[i].disabled = disabled;
+    }
+    optCheck.onchange = syncOptControls;
+
     function makeSection(title) {
       var sec = document.createElement('div');
       sec.className = 'fb2x-sec';
@@ -890,29 +969,25 @@
     });
     devSec.appendChild(wrapSelect(devSel));
 
-    // Rotation direction + Grayscale + Auto-crop toggles
+    // Rotation direction + Grayscale toggles
     var gSec = makeSection(L('opt_img'));
     makeRadioGroup(gSec, 'fb2-hand', [
       { value: 'right', label: L('rot_cw') },
       { value: 'left', label: L('rot_ccw') }
     ], 'right');
-    var checksWrap = document.createElement('div');
-    checksWrap.className = 'fb2x-checks';
-    var grayLab = document.createElement('label');
-    grayLab.className = 'fb2x-check';
-    var grayCheck = document.createElement('input');
-    grayCheck.type = 'checkbox'; grayCheck.checked = true;
-    grayLab.appendChild(grayCheck);
-    grayLab.appendChild(document.createTextNode(L('grayscale')));
-    checksWrap.appendChild(grayLab);
+    // Auto-crop Margins — отдельная галочка, как в оригинальном File Manager
+    var cSec = makeSection(L('autocrop'));
     var cropLab = document.createElement('label');
     cropLab.className = 'fb2x-check';
     var cropCheck = document.createElement('input');
     cropCheck.type = 'checkbox';
     cropLab.appendChild(cropCheck);
-    cropLab.appendChild(document.createTextNode(L('autocrop')));
-    checksWrap.appendChild(cropLab);
-    gSec.appendChild(checksWrap);
+    cropLab.appendChild(document.createTextNode(L('autocrop_on')));
+    cSec.appendChild(cropLab);
+    var cropDesc = document.createElement('div');
+    cropDesc.className = 'fb2x-muted';
+    cropDesc.textContent = L('autocrop_desc');
+    cSec.appendChild(cropDesc);
 
     // Min overlap
     var oSec = makeSection(L('opt_overlap'));
@@ -943,7 +1018,7 @@
         device: devSel.value || 'auto',
         handedness: hand ? hand.value : 'right',
         overlap: Number(oSel.value) || 5,
-        grayscale: grayCheck.checked,
+        grayscale: true, // как в File Manager: всегда ч/б для e-ink
         autoCrop: cropCheck.checked,
         imageMode: mode ? mode.value : 'none'
       };
@@ -1070,6 +1145,7 @@
     }
 
     container.appendChild(card);
+    syncOptControls();
     renderLocalList();
     renderList();
     }

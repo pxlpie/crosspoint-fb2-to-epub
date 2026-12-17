@@ -101,9 +101,9 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
    globals-shim the optimizer expects on the File Manager page. Screen profile
    comes from the `/api/status` `device` field: all supported boards have
    their own profile (see 8a). Defaults mirror the File Manager: quality
-   85, grayscale on, auto-crop off, no-op log functions. Any optimizer error
-   is caught: the unoptimized EPUB is uploaded instead. The "Optimize EPUB for
-   e-ink" checkbox disables the step.
+   85, grayscale on, auto-crop off, no-op log functions. The "Optimize EPUB
+   for e-ink" checkbox disables the step. If the optimizer fails, the error is
+   shown in the status and the file is not uploaded unoptimized.
 
 5. **JSZip is the only external library**, taken from the firmware
    (`/js/jszip.min.js`), not stored in the plugin. The optimizer is also a
@@ -126,9 +126,16 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
 
 8. **Optimizer settings same as File Manager.** In the plugin panel: JPEG
    quality (30/45/60/75/85/95 %), target device (Auto + every board from 8a),
-   rotation CW/CCW, min overlap (5/10/15 %), true-grayscale, auto-crop
-   margins, image mode (Normal / H-Split / V-Split / Rotate & fit / Auto).
-   On X4 (ESP32-C3) `DEVICE_EMBEDDED_FONTS=false`, on S3/PSRAM boards `true`.
+   rotation CW/CCW, min overlap (5/10/15 %), auto-crop margins (separate
+   checkbox), image mode (Normal / H-Split / V-Split / Rotate & fit / Auto).
+   True-grayscale is always on (as in File Manager for e-ink). Image modes
+   follow File Manager eligibility rules: H-Split only for landscapes with
+   width ≥ MAX_HEIGHT that don't fit the screen, V-Split for height ≥
+   MAX_HEIGHT, Rotate for landscapes that don't fit; covers (cover-image),
+   separators and tiny images (<200×200) stay Normal; Auto picks the best
+   eligible mode per image. On X4 (ESP32-C3) `DEVICE_EMBEDDED_FONTS=false`,
+   on S3/PSRAM boards `true`. Optimizer errors are reported in the status and
+   the file is not uploaded unoptimized.
 
 8a. **All supported devices.** In `/api/status` the `device` field returns
     `BoardConfig::ACTIVE.name` (or `X3`/`X4` on ESP32-C3). The plugin
@@ -173,7 +180,7 @@ Plugin Hub: the repository follows the automatic-discovery contract — public
 repo, GitHub topic `crosspoint-plugin`, exactly one direct-child
 `<plugin-id>.crosspoint-plugin/` payload folder whose stem matches
 `manifest.json -> name`, explicit `files`, and a non-draft, non-prerelease
-Release whose tag matches the manifest version (`v0.6.1`). Plugin Hub reads
+Release whose tag matches the manifest version (`v0.7.0`). Plugin Hub reads
 the payload from the Release tag, so publish a new version + Release for every
 runtime change.
 

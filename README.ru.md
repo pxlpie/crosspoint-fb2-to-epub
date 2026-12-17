@@ -102,9 +102,9 @@ dest?, optimize?}`) регистрируется через `api.registerAction`
    требованию (после JSZip) и перед вызовом устанавливает ожидаемые им
    глобалы-шимы. Профиль экрана берётся из поля `device` в `/api/status`:
    для всех поддерживаемых плат есть свой профиль (см. 8a). Дефолты как в File Manager:
-   качество 85, grayscale on, auto-crop off, лог-функции — no-op. Любая
-   ошибка оптимизатора перехватывается: загружается неоптимизированный EPUB.
-   Чекбокс «Optimize EPUB for e-ink» отключает шаг.
+   качество 85, grayscale on, auto-crop off, лог-функции — no-op. Чекбокс
+   «Optimize EPUB for e-ink» отключает шаг. При ошибке оптимизатора она
+   показывается в статусе, а файл не загружается неоптимизированным.
 
 5. **JSZip — единственная внешняя библиотека**, берётся из прошивки
    (`/js/jszip.min.js`), в плагине не хранится. Оптимизатор — тоже файл
@@ -128,9 +128,17 @@ dest?, optimize?}`) регистрируется через `api.registerAction`
 
 8. **Настройки оптимизации как в File Manager.** В панели плагина:
    JPEG quality (30/45/60/75/85/95 %), target device (Авто + все платы из 8a),
-   rotation CW/CCW, min overlap (5/10/15 %), true-grayscale, auto-crop
-   margins, image mode (Normal / H-Split / V-Split / Rotate & fit / Auto).
-   На X4 (ESP32-C3) `DEVICE_EMBEDDED_FONTS=false`, на S3/PSRAM-платах `true`.
+   rotation CW/CCW, min overlap (5/10/15 %), auto-crop margins (отдельная
+   галочка), image mode (Normal / H-Split / V-Split / Rotate & fit / Auto).
+   True-grayscale всегда включён (как в File Manager для e-ink). Режимы
+   картинок следуют правилам File Manager: H-Split — только для широких
+   картинок с шириной ≥ MAX_HEIGHT, не влезающих в экран; V-Split — при
+   высоте ≥ MAX_HEIGHT; Rotate — для широких, не влезающих в экран;
+   обложки (cover-image), разделители и tiny (<200×200) остаются Normal;
+   Auto выбирает лучший подходящий режим для каждой картинки. На X4
+   (ESP32-C3) `DEVICE_EMBEDDED_FONTS=false`, на S3/PSRAM-платах `true`.
+   Ошибки оптимизатора показываются в статусе, файл не загружается
+   неоптимизированным.
 
 8a. **Все поддерживаемые устройства.** В `/api/status` поле `device` отдаёт
    `BoardConfig::ACTIVE.name` (или `X3`/`X4` на ESP32-C3). Плагин распознаёт
@@ -176,7 +184,7 @@ Plugin Hub: репозиторий соответствует контракту
 публичный репозиторий, GitHub-тема `crosspoint-plugin`, ровно одна
 дочерняя папка `<plugin-id>.crosspoint-plugin/` в корне, чьё имя совпадает с
 `manifest.json -> name`, явный `files` и не-draft/non-prerelease Release с
-тегом, совпадающим с версией манифеста (`v0.6.1`). Plugin Hub читает пакет из
+тегом, совпадающим с версией манифеста (`v0.7.0`). Plugin Hub читает пакет из
 тега Release, поэтому на каждое изменение runtime-файлов нужна новая версия
 и новый Release.
 
