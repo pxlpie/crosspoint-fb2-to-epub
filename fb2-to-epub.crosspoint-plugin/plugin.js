@@ -1,0 +1,1054 @@
+/*
+ * plugin.js — браузерная часть плагина «FB2 to EPUB» для CrossPoint 2.0.
+ *
+ * Выполняется в веб-интерфейсе устройства (страница /plugins и др.),
+ * в браузере телефона/ПК. Умеет:
+ *   - принимать FB2 / FB2.ZIP с телефона или ПК (выбор файлов / drag&drop),
+ *     конвертировать и загружать EPUB в папку /books на SD-карте;
+ *   - пакетно конвертировать книги, уже лежащие в папке на устройстве;
+ *   - по желанию прогонять EPUB через встроенный оптимизатор прошивки
+ *     (/js/epub-optimizer.js: серый масштаб, уменьшение картинок под экран);
+ *   - показывать прогресс-бар;
+ *   - выполнять действие `convert` из очереди заданий (/api/plugin-jobs).
+ *
+ * Зависимости: JSZip (/js/jszip.min.js), ядро fb2.js (api.pluginFile),
+ * оптимизатор (/js/epub-optimizer.js, по требованию).
+ */
+(function () {
+  'use strict';
+
+  if (typeof CrossPoint === 'undefined' || typeof CrossPoint.registerPlugin !== 'function') {
+    return;
+  }
+
+  var DEFAULT_DEST = '/books';
+
+  function defaultOptSettings() {
+    return {
+      quality: 85,
+      device: 'auto',
+      handedness: 'right',
+      overlap: 5,
+      grayscale: true,
+      autoCrop: false,
+      imageMode: 'none'
+    };
+  }
+
+  // ------------------------------------------------------------------
+  // Локализация интерфейса: RU / EN (переключатель в карточке плагина)
+  // ------------------------------------------------------------------
+  var STRINGS = {
+    en: {
+      desc: 'Convert FB2 / FB2.ZIP to EPUB in this browser and save it to the reader.',
+      language: 'Language', lang_auto: 'Auto',
+      sec1: 'Add books from this device',
+      drop: 'Drop .fb2 / .fb2.zip files here or click to choose',
+      remove: 'Remove', selected: 'Selected: {n}',
+      convert_upload: 'Convert & upload', convert_upload_n: 'Convert & upload ({n})',
+      dest: 'Upload to folder:',
+      optimize: 'Optimize EPUB for e-ink in this browser (built-in firmware optimizer)',
+      opt_quality: 'JPEG quality', opt_device: 'Target device',
+      dev_auto: 'Auto (detected)', dev_x4: 'X4 (480×800)', dev_x3: 'X3 (528×792)',
+      opt_img: 'Image options', rot_cw: '↻ CW', rot_ccw: '↺ CCW',
+      grayscale: 'True-grayscale', autocrop: 'Auto-crop margins',
+      opt_overlap: 'Min overlap',
+      opt_mode: 'Image mode (split / rotate)',
+      mode_normal: 'Normal', mode_h: 'H-Split', mode_v: 'V-Split',
+      mode_rotate: 'Rotate & fit', mode_auto: 'Auto (wide only)',
+      sec2: 'Convert books already on the reader',
+      refresh: 'Refresh', convert_all: 'Convert all', convert: 'Convert',
+      no_books: 'No FB2 books in {folder}',
+      no_files_selected: 'No .fb2 / .fb2.zip files selected.',
+      added: '{n} file(s) added.',
+      err: 'Error: {msg}',
+      batch_line: '({i}/{n}) {name} — {stage}',
+      stage_reading: 'reading…', stage_unpacking: 'unpacking…', stage_converting: 'converting…',
+      stage_optimizing: 'optimizing…', stage_optimizing_pct: 'optimizing {pct}%',
+      stage_uploading: 'uploading…', stage_uploading_pct: 'uploading {pct}%',
+      stage_done: 'done',
+      done_summary: 'Done: {ok} converted, {fail} failed'
+    },
+    ru: {
+      desc: 'Конвертация FB2 / FB2.ZIP в EPUB в этом браузере с загрузкой на ридер.',
+      language: 'Язык', lang_auto: 'Авто',
+      sec1: 'Добавить книги с этого устройства',
+      drop: 'Перетащите сюда .fb2 / .fb2.zip или нажмите, чтобы выбрать',
+      remove: 'Удалить', selected: 'Выбрано: {n}',
+      convert_upload: 'Конвертировать и загрузить', convert_upload_n: 'Конвертировать и загрузить ({n})',
+      dest: 'Папка на ридере:',
+      optimize: 'Оптимизировать EPUB под e-ink в браузере (встроенный оптимизатор прошивки)',
+      opt_quality: 'Качество JPEG', opt_device: 'Целевое устройство',
+      dev_auto: 'Авто (определено)', dev_x4: 'X4 (480×800)', dev_x3: 'X3 (528×792)',
+      opt_img: 'Параметры изображений', rot_cw: '↻ по часовой', rot_ccw: '↺ против часовой',
+      grayscale: 'Ч/б (True-grayscale)', autocrop: 'Обрезать поля (Auto-crop)',
+      opt_overlap: 'Мин. перекрытие',
+      opt_mode: 'Режим картинок (разрез / поворот)',
+      mode_normal: 'Обычный', mode_h: 'H-Split (гор.)', mode_v: 'V-Split (верт.)',
+      mode_rotate: 'Повернуть и вписать', mode_auto: 'Авто (только широкие)',
+      sec2: 'Конвертировать книги, уже лежащие на ридере',
+      refresh: 'Обновить', convert_all: 'Конвертировать все', convert: 'Конвертировать',
+      no_books: 'В папке {folder} нет книг FB2',
+      no_files_selected: 'Не выбрано файлов .fb2 / .fb2.zip.',
+      added: 'Добавлено файлов: {n}.',
+      err: 'Ошибка: {msg}',
+      batch_line: '({i}/{n}) {name} — {stage}',
+      stage_reading: 'чтение…', stage_unpacking: 'распаковка…', stage_converting: 'конвертация…',
+      stage_optimizing: 'оптимизация…', stage_optimizing_pct: 'оптимизация {pct}%',
+      stage_uploading: 'загрузка…', stage_uploading_pct: 'загрузка {pct}%',
+      stage_done: 'готово',
+      done_summary: 'Готово: сконвертировано {ok}, ошибок {fail}'
+    }
+  };
+  var LANG_KEY = 'crosspoint.fb2toepub.lang';
+
+  CrossPoint.registerPlugin(function (container, api) {
+    var ready = null;      // JSZip + FB2
+    var optReady = null;   // встроенный оптимизатор + шим его глобалов
+    var busy = false;
+    var ensuredDirs = {};
+    var i18nEls = [];
+    var uiButtons = [];
+
+    var langSetting = 'auto';
+    try { langSetting = window.localStorage.getItem(LANG_KEY) || 'auto'; } catch (e) {}
+    function currentLang() {
+      if (langSetting === 'ru' || langSetting === 'en') return langSetting;
+      try {
+        var nav = String(navigator.language || navigator.userLanguage || 'en').toLowerCase();
+        if (nav.indexOf('ru') === 0) return 'ru';
+      } catch (e) {}
+      return 'en';
+    }
+    function L(key, params) {
+      var lang = currentLang();
+      var dict = STRINGS[lang] || STRINGS.en;
+      var s = dict[key] !== undefined ? dict[key] : (STRINGS.en[key] !== undefined ? STRINGS.en[key] : key);
+      if (params) {
+        s = s.replace(/\{(\w+)\}/g, function (all, name) {
+          return params[name] !== undefined ? params[name] : '';
+        });
+      }
+      return s;
+    }
+    function bindText(el, key) {
+      i18nEls.push({ el: el, key: key });
+      el.textContent = L(key);
+      return el;
+    }
+
+    // ----------------------------------------------------------------
+    // Загрузка зависимостей
+    // ----------------------------------------------------------------
+    function loadScript(src) {
+      return new Promise(function (resolve, reject) {
+        var s = document.createElement('script');
+        s.src = src;
+        s.onload = resolve;
+        s.onerror = function () { reject(new Error('Failed to load ' + src)); };
+        document.body.appendChild(s);
+      });
+    }
+
+    function ensureDeps() {
+      if (!ready) {
+        ready = (async function () {
+          var tasks = [];
+          if (typeof window.JSZip === 'undefined') tasks.push(loadScript('/js/jszip.min.js'));
+          tasks.push(loadScript(api.pluginFile('fb2.js')));
+          await Promise.all(tasks);
+          if (typeof window.JSZip === 'undefined') throw new Error('JSZip unavailable');
+          if (!window.FB2) throw new Error('FB2 core unavailable');
+          return true;
+        })();
+      }
+      return ready;
+    }
+
+    // Встроенный оптимизатор прошивки — набор глобальных функций и
+    // переменных со страницы FilesPage. Подставляем шим, чтобы вызвать
+    // convertEpubFile() вне файлового менеджера; настройки берём из UI.
+    //
+    // Профили экранов всех устройств, поддерживаемых прошивкой 2.1.0
+    // (BoardConfig::BoardProfile: displayWidth × displayHeight; в портретной
+    // ориентации — короткая сторона × длинная, как в FilesPage). Ключи
+    // совпадают с полем "device" в /api/status (BoardConfig::ACTIVE.name)
+    // либо с коротким именем для X3/X4.
+    var DEVICE_PROFILES = {
+      // ESP32-C3 (X3/X4 — один бинарник, выбор в рантайме)
+      X4:              { width: 480,  height: 800,  label: 'Xteink X4',                 psram: false, embeddedFonts: false },
+      X3:              { width: 528,  height: 792,  label: 'Xteink X3',                 psram: false, embeddedFonts: false },
+      xteink_x3_uc8279:{ width: 528,  height: 792,  label: 'Xteink X3 (UC8279d)',       psram: false, embeddedFonts: false },
+      // ESP32-S3 / S3-подобные
+      xteink_x4_pro:   { width: 480,  height: 800,  label: 'Xteink X4 Pro',             psram: true,  embeddedFonts: true  },
+      xteink_x4_classic:{ width: 480, height: 800,  label: 'Xteink X4 Classic',         psram: true,  embeddedFonts: true  },
+      sticky:          { width: 480,  height: 800,  label: 'Seeed reTerminal Sticky',   psram: true,  embeddedFonts: true  },
+      metalio_eink4:   { width: 480,  height: 800,  label: 'Metalio E-Ink 4',           psram: true,  embeddedFonts: true  },
+      metalio_eink4_plus:{ width: 684, height: 1216, label: 'Metalio E-Ink 4 Plus',      psram: true,  embeddedFonts: true  },
+      eego_a4:         { width: 552,  height: 768,  label: 'EEGO Reader A4',             psram: true,  embeddedFonts: true  },
+      picco:           { width: 480,  height: 800,  label: 'BOOX Picco',                 psram: true,  embeddedFonts: true  },
+      ws397:           { width: 480,  height: 800,  label: 'Waveshare 3.97"',            psram: true,  embeddedFonts: true  },
+      onepage:         { width: 480,  height: 800,  label: 'OnePage Reader',             psram: false, embeddedFonts: false },
+      m5stack_paper_mono:{ width: 480, height: 800, label: 'M5Stack Paper Mono',         psram: true,  embeddedFonts: true  },
+      seeed_e1001:     { width: 480,  height: 800,  label: 'Seeed reTerminal E1001',     psram: true,  embeddedFonts: true  },
+      lilygo_t5s3:     { width: 540,  height: 960,  label: 'LILYGO T5 S3',               psram: true,  embeddedFonts: true  },
+      m5paper_v11:     { width: 540,  height: 960,  label: 'M5Paper v1.1',               psram: true,  embeddedFonts: true  },
+      m5paper_s3:      { width: 540,  height: 960,  label: 'M5Paper S3',                 psram: true,  embeddedFonts: true  },
+      silkscreen:      { width: 480,  height: 800,  label: 'Silkscreen',                 psram: true,  embeddedFonts: true  },
+      murphy_m4:       { width: 480,  height: 800,  label: 'Murphy M4',                  psram: true,  embeddedFonts: true  },
+      murphy_m3:       { width: 240,  height: 416,  label: 'Murphy M3',                  psram: true,  embeddedFonts: true  },
+      m5stack_papercolor:{ width: 400, height: 600, label: 'M5Stack PaperColor',         psram: true,  embeddedFonts: true  }
+    };
+    // Синонимы имён из BoardConfig/BoardKind (на случай смены имени в API)
+    var DEVICE_ALIASES = {
+      'xteink_x4': 'X4', 'xteink_x3': 'X3',
+      'xteink_x4pro': 'xteink_x4_pro', 'x4pro': 'xteink_x4_pro',
+      'xteink_x4classic': 'xteink_x4_classic', 'xteink_x4c': 'xteink_x4_classic', 'x4c': 'xteink_x4_classic',
+      'xteinkx4pro': 'xteink_x4_pro', 'xteinkx4classic': 'xteink_x4_classic',
+      'eegoa4': 'eego_a4', 'ws_epaper_397': 'ws397', 'wsepapor397': 'ws397',
+      'metalio_eink4p': 'metalio_eink4_plus', 'm5paper': 'm5paper_v11',
+      'murphy': 'murphy_m4', 'lilygo': 'lilygo_t5s3', 'papermono': 'm5stack_paper_mono',
+      'paper_mono': 'm5stack_paper_mono', 'm5stack_paper': 'm5stack_papercolor'
+    };
+    var DEFAULT_PROFILE = DEVICE_PROFILES.X4;
+    var detectedDevice = 'X4';
+    var deviceStatus = null;   // ответ /api/status (кэш)
+
+    function normalizeDeviceKey(name) {
+      var raw = String(name || '').trim();
+      if (DEVICE_PROFILES[raw]) return raw;           // 'X4', 'X3'
+      if (raw.toUpperCase() === 'X4') return 'X4';
+      if (raw.toUpperCase() === 'X3') return 'X3';
+      var k = raw.toLowerCase().replace(/\s+/g, '_');
+      if (DEVICE_PROFILES[k]) return k;
+      if (DEVICE_ALIASES[k]) return DEVICE_ALIASES[k];
+      // частичное совпадение (например "xteink_x4_pro" vs "xteink_x4pro")
+      var compact = k.replace(/_/g, '');
+      for (var p in DEVICE_PROFILES) {
+        if (p.replace(/_/g, '') === compact) return p;
+      }
+      return null;
+    }
+
+    function detectProfile(status) {
+      var key = normalizeDeviceKey(status && status.device);
+      if (key) return key;
+      // X3/X4 (один C3-бинарник): device уже "X3"/"X4"; иначе fallback по embeddedFonts
+      if (status && status.embeddedFonts === true) return 'xteink_x4_pro';
+      return 'X4';
+    }
+
+    function applyOptimizerSettings(opts) {
+      var key = (opts.device && opts.device !== 'auto') ? normalizeDeviceKey(opts.device) : null;
+      var devKey = key || detectedDevice;
+      var profile = DEVICE_PROFILES[devKey] || DEFAULT_PROFILE;
+      window.MAX_WIDTH = profile.width;
+      window.MAX_HEIGHT = profile.height;
+      window.JPEG_QUALITY = Number(opts.quality) || 85;
+      window.ENABLE_GRAYSCALE = opts.grayscale !== false;
+      window.ENABLE_AUTO_CROP = !!opts.autoCrop;
+      window.HANDEDNESS = opts.handedness === 'left' ? 'left' : 'right';
+      window.OVERLAP_PERCENT = Number(opts.overlap) || 5;
+      // Модель устройства влияет на оптимизатор шрифтов в 2.1.0:
+      // DEVICE_EMBEDDED_FONTS=true — оставлять TTF/OTF из EPUB (S3/PSRAM),
+      // false — вырезать (ESP32-C3). PSRAM и лимиты шрифтов для develop.
+      window.DEVICE_EMBEDDED_FONTS = !!profile.embeddedFonts;
+      window.PSRAM = !!profile.psram;
+      var maxFont = profile.embeddedFonts ? (profile.psram ? 8 * 1024 * 1024 : 1024 * 1024) : 0;
+      window.MAX_DEVICE_FONT_BYTES = maxFont;
+      window.MAX_FONT_BYTES = maxFont;
+      window.MAX_DEVICE_FONT_FACE_BODY = maxFont;
+      window.MAX_DEVICE_FONT_FACE_HREF = 2048;
+      window.MAX_FONT_FACE_HREF = 2048;
+      // Состояние картинок (0 Normal, 1 H-Split, 2 V-Split, 3 Rotate):
+      // 'none' — все 0, 'hsplit'/'vsplit'/'rotate' — все ненулевые,
+      // 'landscape-rotate' — «умное» правило File Manager для широких картинок.
+      window.imageStates = {};
+      window._imgMode = opts.imageMode || 'none';
+      window._imgStateByPath = opts.map || {};
+      window.getImageState = function (imagePath) {
+        // обложку не режем и не поворачиваем (как cover в image picker)
+        if (/(^|\/)cover[^\/]*\.(jpe?g|png|gif|webp)$/i.test(imagePath)) return 0;
+        var mode = window._imgMode;
+        if (mode === 'hsplit') return 1;
+        if (mode === 'vsplit') return 2;
+        if (mode === 'rotate') return 3;
+        if (mode === 'landscape-rotate') return window._imgStateByPath[imagePath] || 0;
+        return 0;
+      };
+      window.operationCancelled = false;
+      window.isBatchMode = true;        // не пытаться авто-экспортировать лог
+      window.exportLogCheckbox = null;
+      window.conversionStats = { images: 0, splits: 0, splitParts: 0, fixes: 0, skipped: 0, errors: 0, originalSize: 0, newSize: 0 };
+    }
+
+    function installOptimizerShim() {
+      window.escapeHtml = function (s) {
+        return String(s).replace(/[&<>"']/g, function (c) {
+          return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+      };
+      window.formatBytes = function (b) {
+        if (b < 1024) return b + ' B';
+        var units = ['KB', 'MB', 'GB'], i = -1;
+        do { b = b / 1024; i++; } while (b >= 1024 && i < units.length - 1);
+        return b.toFixed(2) + ' ' + units[i];
+      };
+      window.getTimestamp = function () { return ''; };
+      window.log = function () {};
+      window.logFix = function () {};
+      window.logImage = function () {};
+      window.logSkip = function () {};
+      window.logError = function () {};
+      window.logSummary = function () {};
+      window.clearLog = function () {};
+      window.showLog = function () {};
+      window.hideLog = function () {};
+      window.exportLogToFile = function () {};
+      applyOptimizerSettings({});
+    }
+
+    async function loadDeviceStatus() {
+      if (deviceStatus) return deviceStatus;
+      try {
+        var st = await (await fetch('/api/status')).json();
+        deviceStatus = st || {};
+      } catch (e) {
+        deviceStatus = {};
+      }
+      detectedDevice = detectProfile(deviceStatus);
+      return deviceStatus;
+    }
+
+    function ensureOptimizer() {
+      if (!optReady) {
+        optReady = (async function () {
+          await ensureDeps();
+          await loadDeviceStatus();
+          installOptimizerShim();
+          await loadScript('/js/epub-optimizer.js');
+          if (typeof window.convertEpubFile !== 'function') {
+            throw new Error('Built-in EPUB optimizer unavailable');
+          }
+          return true;
+        })();
+      }
+      return optReady;
+    }
+
+    async function optimizeEpub(blob, filename, opts, onPct) {
+      await ensureOptimizer();
+      applyOptimizerSettings(opts || {});
+      window.operationCancelled = false;
+      if (window.conversionStats) {
+        window.conversionStats.images = 0; window.conversionStats.splits = 0;
+        window.conversionStats.splitParts = 0; window.conversionStats.fixes = 0;
+        window.conversionStats.skipped = 0; window.conversionStats.errors = 0;
+      }
+      var file = new File([blob], filename, { type: 'application/epub+zip' });
+      return await window.convertEpubFile(file, function (percent) {
+        if (onPct) onPct(Number(percent) || 0);
+      });
+    }
+
+    // ----------------------------------------------------------------
+    // Работа с файлами и SD-картой
+    // ----------------------------------------------------------------
+    function isFb2(name) {
+      var n = String(name || '').toLowerCase();
+      return n.endsWith('.fb2') || n.endsWith('.fb2.zip') || n.endsWith('.zip');
+    }
+    function isZip(name) { return /\.zip$/i.test(String(name || '')); }
+
+    async function fetchAsBuffer(path) {
+      var r = await fetch('/download?path=' + encodeURIComponent(path));
+      if (!r.ok) throw new Error('/download ' + r.status + ' ' + path);
+      return r.arrayBuffer();
+    }
+
+    async function fileFromZip(ab, name) {
+      var zip = await window.JSZip.loadAsync(ab);
+      var target = null;
+      zip.forEach(function (rel, entry) {
+        if (!target && !entry.dir && /\.fb2$/i.test(entry.name)) target = entry;
+      });
+      if (!target) throw new Error('No .fb2 inside archive: ' + name);
+      return target.async('arraybuffer');
+    }
+
+    async function ensureDir(dir) {
+      if (!dir || dir === '/') return;
+      if (ensuredDirs[dir]) return;
+      var parts = dir.split('/').filter(Boolean);
+      var cur = '';
+      for (var i = 0; i < parts.length; i++) {
+        var parent = cur || '/';
+        cur = cur + '/' + parts[i];
+        var body = new URLSearchParams();
+        body.set('name', parts[i]);
+        body.set('path', parent);
+        try {
+          await fetch('/mkdir', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: body.toString()
+          });
+        } catch (e) { /* папка уже есть или создать не удалось — решает /upload */ }
+      }
+      ensuredDirs[dir] = true;
+    }
+
+    async function uploadEpubTo(destDir, blob, filename) {
+      await ensureDir(destDir);
+      var form = new FormData();
+      form.append('file', blob, filename);
+      var r = await fetch('/upload?path=' + encodeURIComponent(destDir) + '&overwrite=1', { method: 'POST', body: form });
+      var text = await r.text();
+      if (!r.ok) throw new Error('/upload ' + r.status + ': ' + (text || 'write failed'));
+      return (destDir === '/' ? '' : destDir) + '/' + filename;
+    }
+
+    // ----------------------------------------------------------------
+    // Загрузка на SD: WebSocket (порт 81, быстрый путь для X4) с откатом
+    // на HTTP /upload. WS не перезаписывает существующий файл — тогда
+    // пробуем HTTP с overwrite=1.
+    // ----------------------------------------------------------------
+    function wsUrl() {
+      var loc = window.location;
+      var host = loc.hostname || 'crosspoint.local';
+      return 'ws://' + host + ':81/';
+    }
+
+    async function uploadViaWebSocket(blob, filename, destDir, onProgress) {
+      var buf = await blob.arrayBuffer();
+      var CHUNK = 4096;
+      return await new Promise(function (resolve, reject) {
+        var settled = false;
+        var ws;
+        try {
+          ws = new WebSocket(wsUrl());
+        } catch (e) { reject(new Error('WS connect failed')); return; }
+        ws.binaryType = 'arraybuffer';
+        function fail(msg) {
+          if (settled) return; settled = true;
+          try { ws.close(); } catch (e) {}
+          reject(new Error(msg));
+        }
+        ws.onerror = function () { fail('WebSocket connection failed'); };
+        ws.onclose = function () { if (!settled) fail('WebSocket closed during upload'); };
+        ws.onopen = function () {
+          ws.send('START:' + filename + ':' + buf.byteLength + ':' + destDir);
+        };
+        ws.onmessage = async function (ev) {
+          var msg = ev.data;
+          if (typeof msg !== 'string') return;
+          if (msg === 'READY') {
+            try {
+              var offset = 0;
+              while (offset < buf.byteLength && ws.readyState === WebSocket.OPEN) {
+                var end = Math.min(offset + CHUNK, buf.byteLength);
+                while (ws.bufferedAmount > CHUNK * 2 && ws.readyState === WebSocket.OPEN) {
+                  await new Promise(function (r) { setTimeout(r, 5); });
+                }
+                if (ws.readyState !== WebSocket.OPEN) throw new Error('WebSocket closed during upload');
+                ws.send(buf.slice(offset, end));
+                offset = end;
+                if (onProgress) onProgress(offset / buf.byteLength);
+              }
+            } catch (e) { fail((e && e.message) || 'WebSocket send failed'); }
+          } else if (msg === 'DONE') {
+            if (settled) return;
+            settled = true;
+            if (onProgress) onProgress(1);
+            try { ws.close(); } catch (e) {}
+            resolve();
+          } else if (msg.indexOf('ERROR:') === 0) {
+            fail(msg.slice(6));
+          }
+        };
+      });
+    }
+
+    async function uploadEpubTo(destDir, blob, filename, onProgress) {
+      await ensureDir(destDir);
+      // 1) быстрый путь — WebSocket (только новый файл)
+      try {
+        await uploadViaWebSocket(blob, filename, destDir, onProgress);
+        return (destDir === '/' ? '' : destDir) + '/' + filename;
+      } catch (e) {
+        // WS недоступен/занят/файл уже есть — откатываемся на HTTP
+        console.warn('WS upload failed, falling back to HTTP:', e && e.message);
+      }
+      // 2) откат — HTTP /upload с overwrite=1 (заменяет существующий файл)
+      var form = new FormData();
+      form.append('file', blob, filename);
+      if (onProgress) onProgress(0.05);
+      var r = await fetch('/upload?path=' + encodeURIComponent(destDir) + '&overwrite=1', { method: 'POST', body: form });
+      var text = await r.text();
+      if (!r.ok) throw new Error('/upload ' + r.status + ': ' + (text || 'write failed'));
+      if (onProgress) onProgress(1);
+      return (destDir === '/' ? '' : destDir) + '/' + filename;
+    }
+
+    // «Умное» авто-состояние картинок, как в File Manager:
+    // 0 — вписывается в экран, 3 — широкая и не влезает, 1 — широкая,
+    // влезает по ширине (H-Split), 2 — портретная высокая (V-Split).
+    function autoImageState(w, h, maxW, maxH) {
+      if (w <= maxW && h <= maxH) return 0;
+      var landscape = w > h;
+      if (landscape) {
+        if (w > maxW || h > maxH) return 3; // Rotate & fit
+        if (w >= maxH) return 1;            // H-Split
+      } else if (h >= maxH) {
+        return 2;                           // V-Split
+      }
+      return 0;
+    }
+
+    async function computeSmartImageStates(blob) {
+      var out = {};
+      try {
+        var zip = await window.JSZip.loadAsync(blob);
+        var files = [];
+        zip.forEach(function (rel, entry) {
+          if (!entry.dir && /\.(png|jpe?g|gif|webp|bmp)$/i.test(rel)) files.push(rel);
+        });
+        await Promise.all(files.map(function (rel) {
+          return new Promise(function (resolve) {
+            var img = new Image();
+            var url = null;
+            var done = false;
+            function finish() {
+              if (done) return; done = true;
+              if (url) URL.revokeObjectURL(url);
+              resolve();
+            }
+            img.onload = function () {
+              out[rel] = autoImageState(img.width, img.height, window.MAX_WIDTH, window.MAX_HEIGHT);
+              finish();
+            };
+            img.onerror = finish;
+            setTimeout(finish, 3000);
+            zip.file(rel).async('uint8array').then(function (u8) {
+              url = URL.createObjectURL(new Blob([u8]));
+              img.src = url;
+            }).catch(finish);
+          });
+        }));
+      } catch (e) { /* пустая карта — все Normal */ }
+      return out;
+    }
+
+    // Один файл: чтение → (распаковка) → FB2→EPUB → (оптимизация) → запись.
+    async function processTask(task, destDir, optimize, report, optSettings) {
+      await ensureDeps();
+      report(0.05, L('stage_reading'));
+      var ab = await task.read();
+      report(0.15, L('stage_unpacking'));
+      var fb2Buf = isZip(task.name) ? await fileFromZip(ab, task.name) : ab;
+      report(0.25, L('stage_converting'));
+      var res = await window.FB2.convert(fb2Buf);
+      var outBlob = res.blob;
+      if (optimize) {
+        report(0.48, L('stage_optimizing'));
+        try {
+          var set = optSettings || defaultOptSettings();
+          if (set.imageMode === 'landscape-rotate') {
+            await ensureOptimizer();
+            applyOptimizerSettings(set); // профиль устройства для расчёта
+            set.map = await computeSmartImageStates(outBlob);
+          }
+          outBlob = await optimizeEpub(res.blob, res.filename, set, function (pct) {
+            report(0.48 + 0.36 * Math.max(0, Math.min(100, pct)) / 100, L('stage_optimizing_pct', { pct: Math.round(pct) }));
+          });
+        } catch (e) {
+          console.warn('EPUB optimizer failed, keeping original:', e);
+          outBlob = res.blob;
+        }
+      }
+      report(0.88, L('stage_uploading'));
+      var dest = await uploadEpubTo(destDir, outBlob, res.filename, function (frac) {
+        report(0.88 + 0.12 * frac, L('stage_uploading_pct', { pct: Math.round(frac * 100) }));
+      });
+      report(1, L('stage_done'));
+      return { dest: dest, filename: res.filename, title: res.title };
+    }
+
+    // Действие для внешней автоматизации (рез-т < 192 байт JSON).
+    api.registerAction('convert', async function (args) {
+      if (!args || !args.path) throw new Error('missing args.path');
+      var destDir = args.dest ? String(args.dest) : DEFAULT_DEST;
+      var optimize = args.optimize === true || args.optimize === 1;
+      var res = await processTask({
+        name: String(args.path).split('/').pop(),
+        read: function () { return fetchAsBuffer(String(args.path)); }
+      }, destDir, optimize, function () {}, defaultOptSettings());
+      return { dest: res.dest };
+    });
+
+    function buildCard(container, api) {
+      var card = document.createElement('div');
+      card.style.padding = '12px 4px';
+
+    var h2 = document.createElement('h2');
+    h2.textContent = 'FB2 to EPUB';
+    card.appendChild(h2);
+
+    var desc = document.createElement('p');
+    desc.style.color = '#777';
+    bindText(desc, 'desc');
+    card.appendChild(desc);
+
+    // Переключатель языка (Auto / Русский / English)
+    var langRow = document.createElement('div');
+    langRow.style.margin = '4px 0 8px';
+    langRow.style.fontSize = '.9em';
+    var langLabel = document.createElement('label');
+    var langText = document.createElement('span');
+    bindText(langText, 'language');
+    langLabel.appendChild(langText);
+    langLabel.appendChild(document.createTextNode(': '));
+    var langSel = document.createElement('select');
+    [['auto', 'lang_auto'], ['ru', 'ru'], ['en', 'en']].forEach(function (o) {
+      var opt = document.createElement('option');
+      opt.value = o[0];
+      opt.textContent = o[1] === 'lang_auto' ? L('lang_auto') : (o[1] === 'ru' ? 'Русский' : 'English');
+      if (o[0] === langSetting) opt.selected = true;
+      langSel.appendChild(opt);
+    });
+    langSel.onchange = function () {
+      if (busy) { langSel.value = langSetting; return; }
+      langSetting = langSel.value;
+      try { window.localStorage.setItem(LANG_KEY, langSetting); } catch (e) {}
+      // Пересобираем всю карточку, чтобы перевести все подписи
+      container.replaceChildren();
+      uiButtons.length = 0;
+      i18nEls.length = 0;
+      loadDeviceStatus().then(function () { buildCard(container, api); });
+    };
+    langLabel.appendChild(langSel);
+    langRow.appendChild(langLabel);
+    card.appendChild(langRow);
+
+    // --- общий прогресс ---
+    var progressWrap = document.createElement('div');
+    progressWrap.style.margin = '10px 0';
+    var bar = document.createElement('progress');
+    bar.max = 100; bar.value = 0;
+    bar.style.width = '100%';
+    progressWrap.appendChild(bar);
+    var status = document.createElement('div');
+    status.style.fontSize = '.9em';
+    status.style.wordBreak = 'break-word';
+    status.textContent = '';
+    progressWrap.appendChild(status);
+
+    function setProgress(frac, text) {
+      bar.value = Math.max(0, Math.min(100, Math.round(frac * 100)));
+      if (text !== undefined) status.textContent = text;
+    }
+    function setStatus(msg, isErr) {
+      status.textContent = msg;
+      status.style.color = isErr ? '#c0392b' : '#2c3e50';
+    }
+
+    function setBusy(v) {
+      busy = v;
+      uiButtons.forEach(function (b) { if (v) { b.dataset.wasDisabled = b.disabled ? '1' : '0'; b.disabled = true; } else { b.disabled = b.dataset.wasDisabled === '1'; } });
+    }
+
+    function makeButton(label, onClick) {
+      var b = document.createElement('button');
+      b.textContent = label;
+      b.className = 'fb2-btn';
+      b.onclick = onClick;
+      uiButtons.push(b);
+      return b;
+    }
+
+    // ============ Секция 1: книги с телефона / ПК → /books ============
+    var sec1 = document.createElement('div');
+    sec1.style.borderTop = '1px solid #ddd';
+    sec1.style.paddingTop = '8px';
+
+    var h3a = document.createElement('h3');
+    bindText(h3a, 'sec1');
+    sec1.appendChild(h3a);
+
+    var dropZone = document.createElement('div');
+    dropZone.style.border = '2px dashed #b9c6d8';
+    dropZone.style.borderRadius = '8px';
+    dropZone.style.padding = '16px';
+    dropZone.style.textAlign = 'center';
+    dropZone.style.cursor = 'pointer';
+    bindText(dropZone, 'drop');
+    var fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.multiple = true;
+    fileInput.accept = '.fb2,.zip,.fb2.zip,.xml';
+    fileInput.style.display = 'none';
+    dropZone.onclick = function () { fileInput.click(); };
+    dropZone.ondragover = function (e) { e.preventDefault(); dropZone.style.background = '#eef3fa'; };
+    dropZone.ondragleave = function () { dropZone.style.background = ''; };
+    dropZone.ondrop = function (e) {
+      e.preventDefault();
+      dropZone.style.background = '';
+      addLocalFiles(e.dataTransfer.files);
+    };
+    fileInput.onchange = function () { addLocalFiles(fileInput.files); fileInput.value = ''; };
+    sec1.appendChild(dropZone);
+    sec1.appendChild(fileInput);
+
+    var localFiles = []; // { file, name }
+    var localList = document.createElement('div');
+    localList.style.margin = '6px 0';
+    sec1.appendChild(localList);
+
+    var localCount = document.createElement('div');
+    localCount.style.fontSize = '.9em';
+    localCount.style.color = '#555';
+    sec1.appendChild(localCount);
+
+    function renderLocalList() {
+      localList.replaceChildren();
+      localFiles.forEach(function (item, idx) {
+        var row = document.createElement('div');
+        row.style.display = 'flex';
+        row.style.justifyContent = 'space-between';
+        row.style.gap = '8px';
+        row.style.margin = '3px 0';
+        row.style.fontSize = '.9em';
+        var n = document.createElement('span');
+        n.textContent = item.name;
+        n.style.overflow = 'hidden'; n.style.textOverflow = 'ellipsis'; n.style.whiteSpace = 'nowrap';
+        var x = document.createElement('button');
+        x.textContent = '×';
+        x.title = L('remove');
+        x.onclick = function () { localFiles.splice(idx, 1); renderLocalList(); };
+        row.appendChild(n); row.appendChild(x);
+        localList.appendChild(row);
+      });
+      localCount.textContent = localFiles.length ? L('selected', { n: localFiles.length }) : '';
+      localBtn.disabled = busy || !localFiles.length;
+      localBtn.textContent = localFiles.length ? L('convert_upload_n', { n: localFiles.length }) : L('convert_upload');
+    }
+
+    function addLocalFiles(list) {
+      if (!list) return;
+      var added = 0;
+      for (var i = 0; i < list.length; i++) {
+        var f = list[i];
+        if (!f || !isFb2(f.name)) continue;
+        if (localFiles.some(function (x) { return x.name === f.name && x.file.size === f.size; })) continue;
+        localFiles.push({ file: f, name: f.name });
+        added++;
+      }
+      if (added) { renderLocalList(); setStatus(L('added', { n: added })); }
+      else if (!localFiles.length) setStatus(L('no_files_selected'), true);
+    }
+
+    // опции
+    var optsRow = document.createElement('div');
+    optsRow.style.margin = '8px 0';
+    var destLabel = document.createElement('label');
+    bindText(destLabel, 'dest');
+    var destInput = document.createElement('input');
+    destInput.type = 'text';
+    destInput.value = DEFAULT_DEST;
+    destInput.style.width = '45%';
+    destInput.style.boxSizing = 'border-box';
+    destLabel.appendChild(destInput);
+    optsRow.appendChild(destLabel);
+    sec1.appendChild(optsRow);
+
+    // --- Панель настроек встроенного оптимизатора EPUB (как в File Manager) ---
+    var optRow = document.createElement('label');
+    optRow.style.display = 'block';
+    optRow.style.margin = '6px 0';
+    var optCheck = document.createElement('input');
+    optCheck.type = 'checkbox';
+    optCheck.checked = true;
+    optRow.appendChild(optCheck);
+    optRow.appendChild(document.createTextNode(' '));
+    var optLabel = document.createElement('span');
+    bindText(optLabel, 'optimize');
+    optRow.appendChild(optLabel);
+    sec1.appendChild(optRow);
+
+    var optPanel = document.createElement('div');
+    optPanel.style.border = '1px solid #dde3ea';
+    optPanel.style.borderRadius = '8px';
+    optPanel.style.padding = '10px 12px';
+    optPanel.style.margin = '6px 0 10px';
+    optPanel.style.fontSize = '.9em';
+    sec1.appendChild(optPanel);
+
+    function makeSection(title) {
+      var sec = document.createElement('div');
+      sec.style.margin = '8px 0';
+      var t = document.createElement('div');
+      t.style.fontWeight = '600';
+      t.style.marginBottom = '4px';
+      t.textContent = title;
+      sec.appendChild(t);
+      optPanel.appendChild(sec);
+      return sec;
+    }
+    function makeRadioGroup(sec, name, options, selected) {
+      var wrap = document.createElement('div');
+      wrap.style.display = 'flex';
+      wrap.style.flexWrap = 'wrap';
+      wrap.style.gap = '4px 12px';
+      options.forEach(function (o) {
+        var lab = document.createElement('label');
+        lab.style.display = 'inline-flex';
+        lab.style.alignItems = 'center';
+        lab.style.gap = '4px';
+        var r = document.createElement('input');
+        r.type = 'radio'; r.name = name; r.value = o.value;
+        r.checked = o.value === selected;
+        lab.appendChild(r);
+        lab.appendChild(document.createTextNode(o.label));
+        wrap.appendChild(lab);
+      });
+      sec.appendChild(wrap);
+      return wrap;
+    }
+
+    // JPEG Quality
+    var qSec = makeSection(L('opt_quality'));
+    var qSel = document.createElement('select');
+    [30, 45, 60, 75, 85, 95].forEach(function (v) {
+      var o = document.createElement('option');
+      o.value = v; o.textContent = v + '%';
+      if (v === 85) o.selected = true;
+      qSel.appendChild(o);
+    });
+    qSec.appendChild(qSel);
+
+    // Target device
+    var devSec = makeSection(L('opt_device'));
+    var devSel = document.createElement('select');
+    // «Авто» — текущее устройство из /api/status; остальные — все платы 2.1.0
+    var autoOpt = document.createElement('option');
+    autoOpt.value = 'auto';
+    autoOpt.textContent = L('dev_auto') + (deviceStatus && deviceStatus.device ? ' (' + deviceStatus.device + ')' : '');
+    if (deviceStatus && deviceStatus.version) {
+      autoOpt.title = 'CrossPoint ' + deviceStatus.version;
+    }
+    autoOpt.selected = true;
+    devSel.appendChild(autoOpt);
+    // Порядок: сначала C3 (X3/X4), затем остальные по алфавиту
+    var DEVICE_ORDER = ['X4', 'X3', 'xteink_x4_pro', 'xteink_x4_classic', 'sticky', 'metalio_eink4',
+      'metalio_eink4_plus', 'eego_a4', 'picco', 'ws397', 'onepage', 'm5stack_paper_mono', 'lilygo_t5s3',
+      'm5paper_v11', 'm5paper_s3', 'silkscreen', 'seeed_e1001', 'murphy_m4', 'murphy_m3', 'm5stack_papercolor'];
+    var seen = {};
+    DEVICE_ORDER.forEach(function (k) {
+      if (seen[k] || !DEVICE_PROFILES[k]) return;
+      seen[k] = true;
+      var e = document.createElement('option');
+      e.value = k;
+      e.textContent = DEVICE_PROFILES[k].label + ' (' + DEVICE_PROFILES[k].width + '×' + DEVICE_PROFILES[k].height + ')';
+      devSel.appendChild(e);
+    });
+    devSec.appendChild(devSel);
+
+    // Rotation direction + Grayscale + Auto-crop toggles
+    var gSec = makeSection(L('opt_img'));
+    makeRadioGroup(gSec, 'fb2-hand', [
+      { value: 'right', label: L('rot_cw') },
+      { value: 'left', label: L('rot_ccw') }
+    ], 'right');
+    var grayLab = document.createElement('label');
+    grayLab.style.display = 'inline-flex'; grayLab.style.alignItems = 'center'; grayLab.style.gap = '4px';
+    grayLab.style.marginRight = '12px';
+    var grayCheck = document.createElement('input');
+    grayCheck.type = 'checkbox'; grayCheck.checked = true;
+    grayLab.appendChild(grayCheck);
+    grayLab.appendChild(document.createTextNode(L('grayscale')));
+    gSec.appendChild(grayLab);
+    var cropLab = document.createElement('label');
+    cropLab.style.display = 'inline-flex'; cropLab.style.alignItems = 'center'; cropLab.style.gap = '4px';
+    var cropCheck = document.createElement('input');
+    cropCheck.type = 'checkbox';
+    cropLab.appendChild(cropCheck);
+    cropLab.appendChild(document.createTextNode(L('autocrop')));
+    gSec.appendChild(cropLab);
+
+    // Min overlap
+    var oSec = makeSection(L('opt_overlap'));
+    var oSel = document.createElement('select');
+    [5, 10, 15].forEach(function (v) {
+      var e = document.createElement('option');
+      e.value = v; e.textContent = v + '%';
+      if (v === 5) e.selected = true;
+      oSel.appendChild(e);
+    });
+    oSec.appendChild(oSel);
+
+    // Image mode (state 0/1/2/3 as in File Manager image picker)
+    var mSec = makeSection(L('opt_mode'));
+    makeRadioGroup(mSec, 'fb2-imgmode', [
+      { value: 'none', label: L('mode_normal') },
+      { value: 'hsplit', label: L('mode_h') },
+      { value: 'vsplit', label: L('mode_v') },
+      { value: 'rotate', label: L('mode_rotate') },
+      { value: 'landscape-rotate', label: L('mode_auto') }
+    ], 'none');
+
+    function readOptSettings() {
+      var hand = optPanel.querySelector('input[name="fb2-hand"]:checked');
+      var mode = optPanel.querySelector('input[name="fb2-imgmode"]:checked');
+      return {
+        quality: Number(qSel.value) || 85,
+        device: devSel.value || 'auto',
+        handedness: hand ? hand.value : 'right',
+        overlap: Number(oSel.value) || 5,
+        grayscale: grayCheck.checked,
+        autoCrop: cropCheck.checked,
+        imageMode: mode ? mode.value : 'none'
+      };
+    }
+
+    async function runBatch(tasks, destDir, optimize) {
+      if (busy || !tasks.length) return;
+      setBusy(true);
+      status.style.color = '#2c3e50';
+      var ok = 0;
+      var failed = [];
+      for (var i = 0; i < tasks.length; i++) {
+        var t = tasks[i];
+        try {
+          setProgress(i / tasks.length, L('batch_line', { i: i + 1, n: tasks.length, name: t.name, stage: L('stage_reading') }));
+          await processTask(t, destDir, optimize, function (frac, stage) {
+            setProgress((i + frac) / tasks.length, L('batch_line', { i: i + 1, n: tasks.length, name: t.name, stage: stage }));
+          }, readOptSettings());
+          ok++;
+        } catch (e) {
+          failed.push(t.name + ': ' + ((e && e.message) || e));
+        }
+      }
+      setProgress(1, L('done_summary', { ok: ok, fail: failed.length }) + (failed.length ? '. ' + failed.join('; ') : '.'));
+      if (failed.length) status.style.color = '#c0392b';
+      setBusy(false);
+      renderLocalList();
+      await renderList();
+    }
+
+    var localBtn = makeButton(L('convert_upload'), function () {
+      if (!localFiles.length) return;
+      var dest = (destInput.value.trim() || DEFAULT_DEST).replace(/\/+$/, '') || '/';
+      var tasks = localFiles.map(function (item) {
+        return { name: item.name, read: function () { return item.file.arrayBuffer(); } };
+      });
+      runBatch(tasks, dest, optCheck.checked).then(function () {
+        localFiles = [];
+        renderLocalList();
+      });
+    });
+    localBtn.disabled = true;
+    sec1.appendChild(localBtn);
+    card.appendChild(sec1);
+
+    // ============ Секция 2: пакетная конвертация папки на устройстве ============
+    var sec2 = document.createElement('div');
+    sec2.style.borderTop = '1px solid #ddd';
+    sec2.style.marginTop = '12px';
+    sec2.style.paddingTop = '8px';
+
+    var h3b = document.createElement('h3');
+    bindText(h3b, 'sec2');
+    sec2.appendChild(h3b);
+
+    var row = document.createElement('div');
+    row.style.margin = '4px 0';
+    var folderInput = document.createElement('input');
+    folderInput.type = 'text';
+    folderInput.value = DEFAULT_DEST;
+    folderInput.style.width = '60%';
+    folderInput.style.boxSizing = 'border-box';
+    var refreshBtn = makeButton(L('refresh'), function () { renderList(); });
+    refreshBtn.style.marginLeft = '6px';
+    row.appendChild(folderInput);
+    row.appendChild(refreshBtn);
+    sec2.appendChild(row);
+
+    var deviceList = document.createElement('div');
+    sec2.appendChild(deviceList);
+
+    var convertAllBtn = makeButton(L('convert_all'), function () {
+      var folder = (folderInput.value.trim() || DEFAULT_DEST).replace(/\/+$/, '') || '/';
+      var files = currentDeviceFiles.slice();
+      if (!files.length) return;
+      var tasks = files.map(function (f) {
+        return { name: f.name, read: function () { return fetchAsBuffer(f.path); } };
+      });
+      runBatch(tasks, folder, optCheck.checked);
+    });
+    sec2.appendChild(convertAllBtn);
+    card.appendChild(sec2);
+
+    card.appendChild(progressWrap);
+
+    var currentDeviceFiles = [];
+
+    async function listFb2(folder) {
+      var r = await fetch('/api/files?path=' + encodeURIComponent(folder || '/'));
+      if (!r.ok) throw new Error('/api/files ' + r.status);
+      var items = await r.json();
+      if (!Array.isArray(items)) throw new Error('Unexpected /api/files response');
+      return items
+        .filter(function (it) { return !it.isDirectory && isFb2(it.name); })
+        .map(function (it) { return { name: it.name, path: (folder === '/' ? '' : folder) + '/' + it.name }; });
+    }
+
+    async function renderList() {
+      deviceList.replaceChildren();
+      try {
+        var folder = (folderInput.value.trim() || '/').replace(/\/+$/, '') || '/';
+        folderInput.value = folder;
+        currentDeviceFiles = await listFb2(folder);
+        convertAllBtn.disabled = busy || !currentDeviceFiles.length;
+        if (!currentDeviceFiles.length) {
+          var empty = document.createElement('div');
+          empty.style.color = '#777';
+          empty.textContent = L('no_books', { folder: folder });
+          deviceList.appendChild(empty);
+          return;
+        }
+        currentDeviceFiles.forEach(function (f) {
+          var el = document.createElement('div');
+          el.style.display = 'flex';
+          el.style.alignItems = 'center';
+          el.style.justifyContent = 'space-between';
+          el.style.gap = '8px';
+          el.style.margin = '4px 0';
+          var span = document.createElement('span');
+          span.textContent = f.name;
+          span.style.flex = '1';
+          span.style.overflow = 'hidden';
+          span.style.textOverflow = 'ellipsis';
+          span.style.whiteSpace = 'nowrap';
+          var btn = makeButton(L('convert'), function () {
+            runBatch([{ name: f.name, read: function () { return fetchAsBuffer(f.path); } }], folder, optCheck.checked);
+          });
+          el.appendChild(span);
+          el.appendChild(btn);
+          deviceList.appendChild(el);
+        });
+      } catch (e) {
+        setStatus(L('err', { msg: (e && e.message) || e }), true);
+      }
+    }
+
+    container.appendChild(card);
+    renderLocalList();
+    renderList();
+    }
+
+    // Определить модель устройства (для «Авто» и списка) до отрисовки карточки
+    loadDeviceStatus().then(function () {
+      buildCard(container, api);
+    });
+  });
+})();

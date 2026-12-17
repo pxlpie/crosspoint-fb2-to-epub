@@ -1,0 +1,18 @@
+{
+  "name": "fb2-to-epub",
+  "title": "FB2 → EPUB",
+  "description": "Convert FB2 and FB2.ZIP books to EPUB in the connected browser",
+  "mount": "settings",
+  "version": "0.1.0",
+  "author": "MultiTool",
+  "compatibility": {
+    "firmware_family": ["crosspoint"],
+    "plugin_api_min": 1
+  },
+  "files": [
+    "manifest.json",
+    "plugin.js",
+    "fb2.js",
+    "README.md"
+  ]
+}
