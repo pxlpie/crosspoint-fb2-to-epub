@@ -1,178 +1,172 @@
-# CrossPoint: плагин «FB2 to EPUB»
+# FB2 to EPUB — CrossPoint Reader plugin
 
-Браузерный SD-card-плагин для прошивки **CrossPoint Reader 2.0** (MIT),
-который конвертирует книги **FB2** и **FB2.ZIP** в **EPUB** в браузере
-телефона/ПК, подключённого к ридеру по Wi-Fi, и сохраняет результат на
-SD-карту. Прошивка не изменяется.
+> **Vibecoding project.** Built with an AI assistant (MultiTool) end-to-end.
+> Not professionally reviewed; use at your own risk. Bugs welcome as issues.
 
-## Что это и как работает
+**Русская версия:** [README.ru.md](README.ru.md)
 
-В CrossPoint 2.0 появилась подсистема плагинов на SD-карте. Прошивка
-предоставляет декларативные `device.json`-каталоги, действия и очередь
-заданий (`/api/plugin-jobs`), а также **браузерные плагины `plugin.js`** —
-JS, который грузится в веб-интерфейс устройства (страницы `/plugins`,
-файловый менеджер, `/plugins-run`) и выполняется **в браузере
-телефона/ПК**. Наш плагин использует именно браузерную модель:
-вычислительная нагрузка ложится на телефон/ПК, а не на ESP32.
+Browser-side SD-card plugin for **CrossPoint Reader 2.1.0** (MIT) that converts
+books **FB2** and **FB2.ZIP** to **EPUB** right in the browser of your phone or
+computer connected to the reader over Wi-Fi, and saves the result to the SD
+card. The firmware is never modified.
 
-Основной сценарий v0.2 — **книги приходят извне** (с телефона/ПК):
+## How it works
+
+CrossPoint 2.0 introduced an SD-card plugin subsystem. The firmware exposes
+declarative `device.json` catalogs, actions and the job queue
+(`/api/plugin-jobs`), plus **browser plugins `plugin.js`** — JS loaded into the
+device's web UI (pages `/plugins`, file manager, `/plugins-run`) and executed
+**in the browser of the phone/PC**. This plugin uses exactly that browser model:
+the computing load is on the phone/PC, not on the ESP32.
+
+Main flows:
 
 ```
-пользователь открывает http://crosspoint.local/plugins
-   → «Add books from this device»: выбирает или перетаскивает .fb2 / .fb2.zip
-   → браузер читает файл, конвертирует (fb2.js + JSZip)
-   → по желанию: встроенный оптимизатор прошивки (/js/epub-optimizer.js)
-   → POST /upload?path=/books&overwrite=1  (папка /books создаётся при отсутствии)
+1. Add books from your device
+   user opens http://crosspoint.local/plugins
+     → 'Add books from this device': pick or drag&drop .fb2 / .fb2.zip
+     → browser reads the file, converts (fb2.js + JSZip)
+     → optional: firmware's built-in optimizer (/js/epub-optimizer.js)
+     → POST /upload?path=/books&overwrite=1  (/books is created if missing)
+
+2. Batch conversion of books already on the reader
+   'Convert books already on the reader' lists .fb2/.fb2.zip from a folder
+   (default /books), converts one-by-one or all at once ('Convert all')
+   with a shared progress bar; results are written next to the source.
+
+3. External automation
+   the 'convert' action (args: {path, dest?, optimize?}) is registered via
+   api.registerAction and can run from the job queue (POST /api/plugin-jobs
+   + /plugins-run).
 ```
 
-Второй сценарий — **пакетная конвертация папки на устройстве**:
-«Convert books already on the reader» показывает `.fb2`/`.fb2.zip` из папки
-(по умолчанию `/books`), позволяет конвертировать по одной или все сразу
-(«Convert all») с общим прогресс-баром; результат пишется рядом с исходником.
-
-Третий путь — внешняя автоматизация: действие `convert` (`args: {path,
-dest?, optimize?}`) регистрируется через `api.registerAction` и запускается
-из очереди (`POST /api/plugin-jobs` + `/plugins-run`).
-
-## Структура
+## Package layout
 
 ```
 .
-├── README.md                  этот документ — описание проекта и решения
-└── fb2-to-epub/               папка-плагин для /.crosspoint/plugins/
-    ├── manifest.json          метаданные плагина (title, mount, version)
-    ├── plugin.js              браузерная часть: UI, прогресс, батчи, запись
-    ├── fb2.js                 чистое ядро конвертера FB2 → EPUB (без UI)
-    └── README.md              короткая инструкция, показывается на устройстве
+├── README.md                            this document — project overview & decisions
+├── README.ru.md                         Russian version of this document
+└── fb2-to-epub.crosspoint-plugin/       plugin package distributed via Plugin Hub
+    ├── manifest.json                    plugin metadata (name, title, mount, version, files)
+    ├── plugin.js                        browser part: UI, progress, batches, file I/O
+    ├── fb2.js                           pure FB2 → EPUB converter core (no UI)
+    └── README.md                        short on-device instructions
 ```
 
-## Ключевые решения
+The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
+`/plugins/fb2-to-epub/`, `/.plugins/fb2-to-epub/`) with the folder name matching
+`name` in the manifest.
 
-1. **Браузерный (`plugin.js`), а не on-device (`device.json`).**
-   В документации CrossPoint конверсия форматов прямо отнесена к
-   browser-side: `device.json` — декларативный словарь «каталоги, скачивание,
-   вход», произвольной логики там нет. `plugin.js` даёт полный JS.
+## Key decisions
 
-2. **За основу конвертера взят [AlekseyFadeev/epub-converter](https://github.com/AlekseyFadeev/epub-converter)**
-   (MIT, однофайловый, client-side). Ядро вынесено в `fb2.js` без UI и
-   CDN-зависимостей и доработано.
+1. **Browser (`plugin.js`), not on-device (`device.json`).**
+   CrossPoint documentation puts format conversion in the browser side;
+   `device.json` is a declarative dictionary ("catalogs, download, sign-in")
+   without arbitrary logic. `plugin.js` gives full JS.
 
-3. **Возможности `fb2.js` (v0.3):**
-   - вход **FB2.ZIP** (распаковка JSZip до парсинга);
-   - **обложка**: `cover-image` в OPF + `meta name="cover"` **и отдельная
-     страница `cover.xhtml`** в начале spine, `guide/reference type="cover"`
-     (для ридеров, которым нужен отдельный лист обложки);
-   - **`<annotation>`** из `title-info` — отдельной главой «Аннотация» /
-     «Annotation» в начале книги (входит в TOC);
-   - **`<style name="…">`** → `<span class="…">`, а содержимое
-     `<stylesheet type="text/css">` дописывается в `styles.css` — именованные
-     стили FB2 работают;
-   - `toc.ncx` (EPUB 2) + `nav.xhtml` (EPUB 3), сохранение `id` и
-     перелинковка сносок между главами (`chapter-N.xhtml#id`);
-   - таблицы, стихи, эпиграфы, цитаты; определение кодировки (windows-1251
-     и др.) через `TextDecoder`; кириллица в имени файла EPUB сохраняется
-     без порчи (`ё`/`й` сохраняются, нормализация NFC).
+2. **Converter core based on [AlekseyFadeev/epub-converter](https://github.com/AlekseyFadeev/epub-converter)**
+   (MIT, single-file, client-side). The core was extracted into `fb2.js`
+   without UI or CDN dependencies and extended.
 
-4. **Встроенный оптимизатор EPUB прошивки — переиспользуем, а не дублируем.**
-   `GET /js/epub-optimizer.js` определяет глобальную `convertEpubFile(file,
-   progressCb) → Blob` (серый масштаб, уменьшение/разрезание картинок под
-   экран, чистка шрифтов/комментариев). В нём нет UI-привязки, но он читает
-   глобалы, которые на странице File Manager объявляет `FilesPage.html`:
-   `JPEG_QUALITY`, `MAX_WIDTH`, `MAX_HEIGHT`, `HANDEDNESS`, `OVERLAP_PERCENT`,
-   `ENABLE_GRAYSCALE`, `ENABLE_AUTO_CROP`, `operationCancelled`,
-   `getImageState`, `conversionStats`, `isBatchMode`, `exportLogCheckbox`,
-   `log`, `logFix`, `logImage`, `logSummary`, `clearLog`, `showLog`,
-   `escapeHtml`, `formatBytes`, `exportLogToFile`.
-   Плагин подгружает оптимизатор по требованию (после JSZip) и перед вызовом
-   устанавливает эти глобалы-шим: профиль экрана берётся из `/api/status`
-   (`device: X3 → 528×792`, иначе `X4 → 480×800`), качество 85, grayscale on,
-   auto-crop off, лог-функции — no-op. Вызов идёт **сразу после конвертации
-   и до загрузки** — книга передаётся в оптимизатор тем же Blob'ом.
-   Любая ошибка оптимизатора перехватывается: загружается неоптимизированный
-   EPUB. Чекбокс «Optimize EPUB for e-ink» отключает шаг.
+3. **`fb2.js` features:**
+   - input **FB2.ZIP** (unzipped with JSZip before parsing);
+   - **cover**: `cover-image` in OPF + `meta name="cover"` **and a separate
+     `cover.xhtml`** at the start of the spine, `guide/reference type="cover"`
+     (for readers that need a dedicated cover page);
+   - **`<annotation>`** from `title-info` as a separate "Annotation" chapter at
+     the start of the book (included in TOC);
+   - **`<style name="…">`** → `<span class="…">`, and `<stylesheet>` body is
+     appended to `styles.css` — named FB2 styles work;
+   - `toc.ncx` (EPUB 2) + `nav.xhtml` (EPUB 3), `id` preservation and
+     cross-chapter footnote relinking (`chapter-N.xhtml#id`);
+   - tables, poems, epigraphs, citations; encoding detection (windows-1251
+     etc.) via `TextDecoder`; Cyrillic filenames keep `ё`/`й`, NFC normalization.
 
-5. **JSZip — единственная внешняя библиотека**, берётся из прошивки
-   (`/js/jszip.min.js`), в плагине не хранится. Оптимизатор — тоже файл
-   прошивки. Больше зависимостей нет, всё офлайн.
+4. **Reuse the firmware's built-in EPUB optimizer instead of duplicating it.**
+   `GET /js/epub-optimizer.js` defines `convertEpubFile(file, progressCb) →
+   Blob` (grayscale, downscale/crop to screen, font/comment cleanup). The
+   plugin loads it on demand (after JSZip) and before calling it installs the
+   globals-shim the optimizer expects on the File Manager page. Screen profile
+   comes from `/api/status` (`device: X3 → 528×792`, else `X4 → 480×800`),
+   quality 85, grayscale on, auto-crop off, no-op log functions. Any optimizer
+   error is caught: the unoptimized EPUB is uploaded instead. The
+   "Optimize EPUB for e-ink" checkbox disables the step.
 
-6. **Чтение и запись — стандартные same-origin эндпоинты веб-сервера**
-   (`/api/files`, `/download`, `/upload`, `/mkdir`), а не `api.writeFile`
-   (лимит 256 КБ). Размер книги не ограничен: EPUB собирается в браузере и
-   пишется `POST /upload` в `/books` (папка создаётся через `POST /mkdir`,
-   `overwrite=1`). Для батчей всё выполняется последовательно, прогресс-бар
-   показывает `(i/N) имя — стадия`.
+5. **JSZip is the only external library**, taken from the firmware
+   (`/js/jszip.min.js`), not stored in the plugin. The optimizer is also a
+   firmware file. No other dependencies, fully offline.
 
-7. **Загрузка на SD через WebSocket (порт 81) с откатом на HTTP.**
-   У X4 (ESP32-C3) HTTP-загрузка медленная, а встроенный File Manager
-   заливает книги по WS (порт 81, протокол `START:имя:размер:папка →
-   READY → чанки по 4 КБ → DONE/ERROR`). Плагин использует этот же
-   быстрый путь для новых файлов; если WS недоступен, занят или файл
-   уже существует (WS не перезаписывает), — автоматически откатывается
-   на `POST /upload?path=…&overwrite=1`. Прогресс загрузки передаётся
-   в общий прогресс-бар.
+6. **Read/write via standard same-origin web-server endpoints**
+   (`/api/files`, `/download`, `/upload`, `/mkdir`), not `api.writeFile`
+   (256 KB limit). Book size is unlimited: EPUB is built in the browser and
+   written via `POST /upload` to `/books` (created via `POST /mkdir`,
+   `overwrite=1`). Batches run sequentially with a progress bar `(i/N) name —
+   stage`.
 
-8. **Настройки оптимизации как в File Manager.** В панели плагина:
-   JPEG quality (30/45/60/75/85/95 %), target device (auto/X4/X3),
-   rotation CW/CCW, min overlap (5/10/15 %), true-grayscale, auto-crop
-   margins, image mode (Normal / H-Split / V-Split / Rotate & fit /
-   Auto — «умное» правило для широких картинок). Последний режим
-   вычисляет размеры картинок из EPUB до вызова оптимизатора.
-   Профиль X4 — 480×800; на X4 `DEVICE_EMBEDDED_FONTS=false`.
+7. **Upload to SD via WebSocket (port 81) with HTTP fallback.**
+   On X4 (ESP32-C3) HTTP upload is slow, and the built-in File Manager uploads
+   over WS (port 81, protocol `START:name:size:folder → READY → 4 KB chunks →
+   DONE/ERROR`). The plugin uses this fast path for new files; if WS is
+   unavailable, busy, or the file already exists (WS never overwrites), it
+   automatically falls back to `POST /upload?path=…&overwrite=1`. Upload
+   progress feeds the shared progress bar.
 
-8a. **Все устройства прошивки 2.1.0.** В `/api/status` поле `device` на 2.1.0
-   отдаёт `BoardConfig::ACTIVE.name` (или `X3`/`X4` на C3). Плагин распознаёт
-   все платы: X3/X4, X4 Pro/Classic, Sticky, Paper Mono, Seeed reTerminal
-   E1001, Metalio E-Ink 4 и Plus, EEGO A4, Picco, Waveshare 3.97", OnePage,
-   LILYGO T5 S3, M5Paper v1.1/S3, Silkscreen, Murphy M4/M3, PaperColor — с
-   их размерами экрана и признаками PSRAM/встроенных шрифтов
-   (`DEVICE_EMBEDDED_FONTS` для оптимизатора 2.1.0). Список Target device
-   содержит все модели; «Авто» берёт устройство из `/api/status`, с запасным
-   определением по `embeddedFonts` для неизвестных имён. Для «нестандартных»
-   плат (LILYGO/M5Paper 960×540, EEGO 768×552, PaperColor 400×600, Murphy
-   M3 240×416 и др.) размеры профиля используются и для «умного» авто-режима
-   картинок.
+8. **Optimizer settings same as File Manager.** In the plugin panel: JPEG
+   quality (30/45/60/75/85/95 %), target device (auto/X4/X3), rotation
+   CW/CCW, min overlap (5/10/15 %), true-grayscale, auto-crop margins, image
+   mode (Normal / H-Split / V-Split / Rotate & fit / Auto). X4 profile is
+   480×800; on X4 `DEVICE_EMBEDDED_FONTS=false`.
 
-9. **Локализация RU/EN.** Все строки интерфейса — в словаре `STRINGS`
-   (`plugin.js`), переключатель языка «Авто / Русский / English» в карточке
-   плагина (выбор хранится в `localStorage`); «Авто» смотрит язык браузера.
-   При смене языка карточка пересобирается целиком.
+8a. **All firmware 2.1.0 devices.** In `/api/status` the `device` field on
+    2.1.0 returns `BoardConfig::ACTIVE.name` (or `X3`/`X4` on C3). The plugin
+    recognizes all boards — X3/X4, X4 Pro/Classic, Sticky, Paper Mono, Seeed
+    reTerminal E1001, Metalio E-Ink 4 and Plus, EEGO A4, Picco, Waveshare 3.97",
+    OnePage, LILYGO T5 S3, M5Paper v1.1/S3, Silkscreen, Murphy M4/M3,
+    PaperColor — with their screen sizes and PSRAM/embedded-font flags
+    (`DEVICE_EMBEDDED_FONTS` for optimizer 2.1.0). The Target device list has
+    all models; "Auto" takes the device from `/api/status`, with a fallback
+    based on `embeddedFonts` for unknown names.
 
-10. **Чистый JS без сборки**: обновление = замена папки на SD-карте;
-   `fb2.js` подгружается через `api.pluginFile('fb2.js')`.
+9. **RU/EN localization.** All UI strings live in the `STRINGS` dictionary
+   (`plugin.js`), with an Auto / Русский / English switcher in the plugin card
+   (stored in `localStorage`); "Auto" follows the browser language. Switching
+   language rebuilds the card entirely.
 
-## Ограничения v0.3
+10. **Plain JS, no build step**: updating = replacing the folder on the SD card;
+    `fb2.js` is loaded via `api.pluginFile('fb2.js')`.
 
-- Веб-сервер устройства должен быть активен (File Transfer / STA Wi-Fi),
-  а страница-хост открыта в браузере — пока идёт конвертация/батч.
-- Весь файл держится в памяти браузера; для 10–20 МБ нормально.
-- Оптимизатор опирается на внутренние имена `FilesPage.html`
-  (не публичный контракт). Если прошивка их переименует, шаг оптимизации
-  тихо пропустится (книга загрузится как есть).
-- Оптимизация картинок на телефоне для больших книг может занимать заметное
-  время; графика обрабатывается на canvas, поэтому нужен полноценный браузер.
-- Сноски работают там, где в FB2 есть корректные `id`-янкоры; сложные
-  стили и вложения — по мере надобности.
+## Known limitations
 
-## Установка
+- The device web server must be active (File Transfer / STA Wi-Fi) and the
+  hosting page open in the browser while conversion/batch runs.
+- The whole file is held in browser memory; 10–20 MB is fine.
+- The optimizer relies on internal `FilesPage.html` names (not a public
+  contract). If the firmware renames them, the optimization step is silently
+  skipped (the book is uploaded as-is).
+- Image optimization on a phone for large books can take a noticeable time;
+  graphics are processed on canvas, so a full browser is required.
+- Footnotes work where the FB2 has correct `id` anchors; complex styles and
+  attachments are handled on an as-needed basis.
 
-Скопировать папку `fb2-to-epub` в одно из поддерживаемых мест:
-`/.crosspoint/plugins/fb2-to-epub/`, `/plugins/fb2-to-epub/`
-или `/.plugins/fb2-to-epub/`. Затем включить
-**Settings → Connectivity → Plugins**. Плагин появится на
-`http://crosspoint.local/plugins`.
+## Installation
 
-## Разработка и проверка
+Copy the `fb2-to-epub` folder to one of the supported locations:
+`/.crosspoint/plugins/fb2-to-epub/`, `/plugins/fb2-to-epub/`, or
+`/.plugins/fb2-to-epub/`. Then enable **Settings → Connectivity → Plugins**.
+The plugin appears at `http://crosspoint.local/plugins`.
 
-Эталоны API: браузерный хост — `src/network/html/js/plugin-host.js`,
-контракт плагинов — `docs/sd-plugins.md`, эндпоинты —
-`docs/webserver-endpoints.md`, оптимизатор — `src/network/html/js/epub-optimizer.js`
-и его вызов в `src/network/html/FilesPage.html` (тег 2.0.0 репозитория
-`crosspoint-reader/crosspoint-reader`).
+## Development & checks
+
+API reference: browser host — `src/network/html/js/plugin-host.js`, plugin
+contract — `docs/sd-plugins.md`, endpoints — `docs/webserver-endpoints.md`, the
+optimizer — `src/network/html/js/epub-optimizer.js` and its call in
+`src/network/html/FilesPage.html` (tag 2.0.0 of the `crosspoint-reader`
+repository).
 
 ```bash
 node --check fb2-to-epub/plugin.js
 node --check fb2-to-epub/fb2.js
 ```
 
-Локальный тест ядра (jszip + @xmldom/xmldom) проверяет: аннотацию, стили,
-`cover.xhtml`, spine/guide, сноски, картинки, таблицы, стихи, FB2.ZIP.
+A local core test (jszip + @xmldom/xmldom) checks: annotation, styles,
+`cover.xhtml`, spine/guide, footnotes, images, tables, poems, FB2.ZIP.
