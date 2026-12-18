@@ -97,7 +97,8 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
      nested FB2 sections as sub-entries; note that in CrossPoint each part and
      TOC anchor starts a new page);
    - **faithful FB2 blocks**: `<empty-line/>` → empty paragraph
-     (`&#160;`, not `<hr/>`), recursive rendering of nested blocks in
+     (`&#160;`, not `<hr/>`), `<date>` → right-aligned italic paragraph
+     (`.date`), recursive rendering of nested blocks in
      `epigraph`/`cite`/tables (poems, multiple paragraphs, etc.);
    - **real-world FB2 robustness**: XML entity cleanup (`&nbsp;`, `&mdash;`… and
      stray `&`) before parsing; encoding chain: declared → strict UTF-8 →
@@ -106,6 +107,8 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
      name match (`cover`/`облож`…) → first image; if there is no cover image,
      a **text cover** (title + authors) is generated;
    - **multiple authors** → one `<dc:creator>` per author;
+   - **`FB2.inspect()`**: a quick metadata reader (title, authors, filename)
+     used by the "Skip already converted" check without building an EPUB;
    - tables, poems, epigraphs, citations; Cyrillic filenames keep `ё`/`й`,
      NFC normalization.
 
@@ -117,8 +120,9 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
    comes from the `/api/status` `device` field: all supported boards have
    their own profile (see 8a). Defaults mirror the File Manager: quality
    85, grayscale on, auto-crop off, no-op log functions. The "Optimize EPUB
-   for e-ink" checkbox disables the step. If the optimizer fails, the error is
-   shown in the status and the file is not uploaded unoptimized.
+   for the reader (like the built-in optimizer)" checkbox disables the step. If
+   the optimizer fails, the error is shown in the status and the file is not
+   uploaded unoptimized.
 
 5. **JSZip is the only external library**, taken from the firmware
    (`/js/jszip.min.js`), not stored in the plugin. The optimizer is also a
@@ -166,7 +170,12 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
 9. **RU/EN localization.** All UI strings live in the `STRINGS` dictionary
    (`plugin.js`), with an Auto / Русский / English switcher in the plugin card
    (stored in `localStorage`); "Auto" follows the browser language. Switching
-   language rebuilds the card entirely.
+   language rebuilds the card entirely. The panel also remembers its settings
+   between visits in `localStorage` (`crosspoint.fb2toepub.settings`):
+   destination folder, naming mode, optimizer and book options. The UI uses the
+   host theme CSS variables, exposes status and labels to screen readers
+   (`role="status"`, `aria-live`, `aria-label`), supports keyboard operation of
+   the drop zone and uses larger touch targets.
 
 10. **Plain JS, no build step**: updating = replacing the folder on the SD card;
     `fb2.js` is loaded via `api.pluginFile('fb2.js')`.
@@ -199,7 +208,7 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
 - The optimizer relies on internal `FilesPage.html` names (not a public
   contract). If the firmware renames them, the optimizer fails; the error is
   reported in the status and the file is not uploaded (uncheck "Optimize EPUB
-  for the reader" to upload the EPUB as-is).
+  for the reader (like the built-in optimizer)" to upload the EPUB as-is).
 - Image optimization on a phone for large books can take a noticeable time;
   graphics are processed on canvas, so a full browser is required.
 - Footnotes work where the FB2 has correct `id` anchors; notes bodies
