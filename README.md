@@ -201,7 +201,7 @@ Plugin Hub: the repository follows the automatic-discovery contract — public
 repo, GitHub topic `crosspoint-plugin`, exactly one direct-child
 `<plugin-id>.crosspoint-plugin/` payload folder whose stem matches
 `manifest.json -> name`, explicit `files`, and a non-draft, non-prerelease
-Release whose tag matches the manifest version (`v0.8.2`). Plugin Hub reads
+Release whose tag matches the manifest version (`v0.8.3`). Plugin Hub reads
 the payload from the Release tag, so publish a new version + Release for every
 runtime change.
 
