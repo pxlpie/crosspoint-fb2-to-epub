@@ -3,7 +3,7 @@
   "title": "FB2 to EPUB",
   "description": "Convert FB2 and FB2.ZIP books to EPUB in the web",
   "mount": "settings",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "author": "pxlpie",
   "compatibility": {
     "firmware_family": [
