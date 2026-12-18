@@ -14,8 +14,11 @@ How to use:
    - drop or choose .fb2 / .fb2.zip files from your device — the EPUB is
      saved to the /books folder on the reader's SD card;
    - or pick a folder on the reader and press Convert / Convert all.
-4. Optional: "Optimize EPUB for e-ink" shrinks and grayscales images with
-   the built-in firmware optimizer. Settings are under the checkbox.
+4. Optional: "Optimize EPUB for the reader (like the built-in optimizer)"
+   shrinks and grayscales images with the built-in firmware optimizer.
+   Settings are under the checkbox; the "Book" group also has "Skip already
+   converted books" (on by default) and optional "Split large chapters +
+   nested TOC" (off by default; 30 / 100 / 350 KB parts).
 5. Keep the page open while the conversion runs.
 
 РУССКИЙ
@@ -31,7 +34,9 @@ How to use:
      сохранится в папку /books на SD-карте ридера;
    - либо выберите папку на ридере и нажмите «Конвертировать» /
      «Конвертировать все».
-4. По желанию: «Оптимизировать EPUB под e-ink» уменьшит картинки и сделает
-   их чёрно-белыми встроенным оптимизатором прошивки. Настройки — под
-   флажком.
+4. По желанию: «Оптимизировать EPUB под ридер (как встроенный оптимизатор)»
+   уменьшит картинки и сделает их чёрно-белыми встроенным оптимизатором
+   прошивки. Настройки — под флажком; в группе «Книга» также есть «Пропускать
+   уже сконвертированные» (по умолчанию вкл) и опция «Разбивать большие
+   главы + вложенное оглавление» (по умолчанию выкл; части 30 / 100 / 350 КБ).
 5. Не закрывайте страницу, пока идёт конвертация.

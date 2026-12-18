@@ -110,11 +110,17 @@
     };
   }
 
-  // id всех элементов внутри тел <body name="notes"> (цели сносок).
+  // Тела примечаний/комментариев FB2: notes, comments, footnotes.
+  function isNoteBodyName(name) {
+    var n = String(name || '').toLowerCase();
+    return n === 'notes' || n === 'comments' || n === 'footnotes';
+  }
+
+  // id всех элементов внутри тел примечаний (цели сносок).
   function collectNoteIds(doc) {
     var noteIds = new Set();
     byTag(doc, 'body').forEach(function (body) {
-      if (String(attr(body, 'name') || '').toLowerCase() !== 'notes') return;
+      if (!isNoteBodyName(attr(body, 'name'))) return;
       var all = body.getElementsByTagName('*');
       for (var i = 0; i < all.length; i++) {
         var el = all[i];
@@ -238,7 +244,25 @@
     this.inNotes = false;
     this.noteRefs = new Map();   // mapped id примечания -> id ссылки-источника
     this.refIdsUsed = new Set();
+    // Вложенное оглавление (только при включённой опции разбиения глав).
+    this.tocEnabled = false;
+    this.tocEntries = [];
+    this.sectionNesting = 0;
+    this.autoIdCounter = 0;
+    this.usedIds = new Set();
+    if (this.idMap && this.idMap.byOriginal && this.idMap.byOriginal.forEach) {
+      this.idMap.byOriginal.forEach(function (v) { this.usedIds.add(v); }, this);
+    }
   }
+
+  Serializer.prototype.nextAutoId = function () {
+    var id;
+    do {
+      id = 'fb2-toc-sec-' + (++this.autoIdCounter);
+    } while (this.usedIds.has(id));
+    this.usedIds.add(id);
+    return id;
+  };
 
   // Уникальный id для ссылки-источника примечания (для обратного перехода).
   Serializer.prototype.makeRefId = function (targetId) {
@@ -331,7 +355,35 @@
     }
   };
 
-  Serializer.prototype.table = function (node) {
+  // Рекурсивный рендер дочерних блоков контейнера (epigraph, cite и т.п.).
+  Serializer.prototype.blocks = function (node, level) {
+    var out = '';
+    for (var c = node.firstChild; c; c = c.nextSibling) {
+      if (c.nodeType === 1) out += this.block(c, level);
+      else if (c.nodeType === 3) out += escapeXml(c.nodeValue || '');
+    }
+    return out;
+  };
+
+  Serializer.prototype.cellInner = function (cell, level) {
+    var blockRe = /^(p|subtitle|poem|cite|epigraph|empty-line|table|text-author)$/;
+    var hasBlock = false;
+    for (var c = cell.firstChild; c; c = c.nextSibling) {
+      if (c.nodeType === 1 && blockRe.test(c.localName)) { hasBlock = true; break; }
+    }
+    if (!hasBlock) return this.inline(cell);
+    var out = '';
+    for (var c2 = cell.firstChild; c2; c2 = c2.nextSibling) {
+      if (c2.nodeType === 1) {
+        out += blockRe.test(c2.localName) ? this.block(c2, level) : this.inline(c2);
+      } else if (c2.nodeType === 3) {
+        out += escapeXml(c2.nodeValue || '');
+      }
+    }
+    return out;
+  };
+
+  Serializer.prototype.table = function (node, level) {
     var rows = directChildren(node, 'tr').map(function (tr) {
       var cells = [];
       var kids = tr.childNodes;
@@ -339,7 +391,7 @@
         if (c.nodeType !== 1) continue;
         var tg = c.localName;
         if (tg === 'td' || tg === 'th') {
-          cells.push('<' + tg + '>' + this.inline(c) + '</' + tg + '>');
+          cells.push('<' + tg + '>' + this.cellInner(c, level + 1) + '</' + tg + '>');
         }
       }
       return '<tr>' + cells.join('') + '</tr>';
@@ -347,19 +399,24 @@
     return '<table>' + rows.join('') + '</table>';
   };
 
-  Serializer.prototype.poem = function (node) {
-    var out = '<div class="poem">';
-    var t = directChild(node, 'title');
-    if (t) out += '<p class="poem-title">' + this.inline(t) + '</p>';
-    directChildren(node, 'stanza').forEach(function (st) {
-      out += '<div class="stanza">';
-      directChildren(st, 'v').forEach(function (v) {
-        out += '<p class="verse">' + this.inline(v) + '</p>';
-      }, this);
-      out += '</div>';
+  Serializer.prototype.poem = function (node, level, iattr) {
+    var out = '<div class="poem"' + (iattr || '') + '>';
+    childElements(node).forEach(function (c) {
+      var ln = c.localName;
+      if (ln === 'title') {
+        out += '<p class="poem-title">' + this.inline(c) + '</p>';
+      } else if (ln === 'stanza') {
+        out += '<div class="stanza">';
+        directChildren(c, 'v').forEach(function (v) {
+          out += '<p class="verse">' + this.inline(v) + '</p>';
+        }, this);
+        out += '</div>';
+      } else if (ln === 'text-author') {
+        out += '<p class="text-author">' + this.inline(c) + '</p>';
+      } else {
+        out += this.block(c, level + 1);
+      }
     }, this);
-    var auth = directChild(node, 'text-author');
-    if (auth) out += '<p class="text-author">' + this.inline(auth) + '</p>';
     out += '</div>';
     return out;
   };
@@ -375,31 +432,44 @@
       case 'title': return '<h' + h + iattr + '>' + this.inline(node) + '</h' + h + '>';
       case 'subtitle': return '<h' + (h + 1) + iattr + '>' + this.inline(node) + '</h' + (h + 1) + '>';
       case 'p': return '<p' + iattr + '>' + this.inline(node) + '</p>';
-      case 'epigraph': {
-        var inner = directChildren(node, 'p').map(function (p) { return '<p>' + this.inline(p) + '</p>'; }, this).join('');
-        var ca = directChild(node, 'text-author');
-        if (ca) inner += '<p class="text-author">' + this.inline(ca) + '</p>';
-        return '<blockquote' + iattr + '>' + inner + '</blockquote>';
+      case 'epigraph':
+        return '<blockquote' + iattr + '>' + this.blocks(node, level + 1) + '</blockquote>';
+      case 'cite':
+        return '<blockquote' + iattr + '>' + this.blocks(node, level + 1) + '</blockquote>';
+      case 'poem': return this.poem(node, level, iattr);
+      case 'empty-line': return '<p class="empty-line"' + iattr + '>&#160;</p>';
+      case 'date': {
+        var dInner = this.inline(node);
+        if (!dInner.trim()) return '';
+        return '<p class="date"' + iattr + '><em>' + dInner + '</em></p>';
       }
-      case 'cite': return '<blockquote' + iattr + '>' + this.inline(node) + '</blockquote>';
-      case 'poem': return this.poem(node);
-      case 'empty-line': return '<hr/>';
       case 'image': {
         var href = attr(node, 'xlink:href').replace(/^#/, '');
         var img = this.binaries[href];
         if (!img) return '';
         return '<p><img alt="" src="images/' + escapeXml(img.file) + '"/></p>';
       }
-      case 'table': return this.table(node);
+      case 'table': return this.table(node, level);
       case 'text-author': return '<p class="text-author"' + iattr + '>' + this.inline(node) + '</p>';
       case 'section': {
+        var sid = id;
+        if (!sid && this.tocEnabled && !this.inNotes) sid = this.nextAutoId();
+        var prevNest = this.sectionNesting || 0;
+        var depth = prevNest + 1;
+        if (this.tocEnabled && !this.inNotes && this.tocEntries) {
+          var tEl = directChild(node, 'title');
+          var tText = tEl ? deepText(tEl).replace(/\s+/g, ' ').trim() : '';
+          if (tText) this.tocEntries.push({ title: tText, id: sid, depth: depth });
+        }
+        this.sectionNesting = depth;
         var inner2 = '';
         for (var c = node.firstChild; c; c = c.nextSibling) {
           if (c.nodeType === 1) inner2 += this.block(c, level + 1);
         }
+        this.sectionNesting = prevNest;
         var cls2 = this.inNotes ? 'fb2-section note-section' : 'fb2-section';
-        if (id || this.inNotes) {
-          return '<div class="' + cls2 + '"' + (id ? ' id="' + escapeXml(id) + '"' : '') + '>' +
+        if (sid || this.inNotes) {
+          return '<div class="' + cls2 + '"' + (sid ? ' id="' + escapeXml(sid) + '"' : '') + '>' +
             this.backlink(id) + inner2 + '</div>';
         }
         return inner2;
@@ -451,10 +521,192 @@
     return out;
   };
 
+
+  // ---------------------------------------------------------------------
+  // Разбиение XHTML-главы на части по границам блочных элементов
+  // ---------------------------------------------------------------------
+  function isVoidHtmlTag(tag) {
+    return tag === 'img' || tag === 'br' || tag === 'hr' || tag === 'meta' ||
+      tag === 'link' || tag === 'input' || tag === 'col' || tag === 'source';
+  }
+
+  // Разбирает HTML-фрагмент на последовательность узлов верхнего уровня.
+  function parseHtmlNodes(html) {
+    var nodes = [], i = 0, n = html.length;
+    while (i < n) {
+      if (html.charAt(i) !== '<') {
+        var j = html.indexOf('<', i);
+        if (j < 0) j = n;
+        nodes.push(html.slice(i, j));
+        i = j;
+        continue;
+      }
+      if (html.substr(i, 4) === '<!--') {
+        var ce = html.indexOf('-->', i + 4);
+        var ceEnd = ce < 0 ? n : ce + 3;
+        nodes.push(html.slice(i, ceEnd));
+        i = ceEnd;
+        continue;
+      }
+      var j2 = i + 1, quote = '';
+      while (j2 < n) {
+        var ch = html.charAt(j2);
+        if (quote) {
+          if (ch === quote) quote = '';
+        } else if (ch === '"' || ch === "'") {
+          quote = ch;
+        } else if (ch === '>') {
+          break;
+        }
+        j2++;
+      }
+      if (j2 >= n) { nodes.push(html.slice(i)); break; }
+      var tagText = html.slice(i, j2 + 1);
+      if (tagText.charAt(1) === '/') { nodes.push(tagText); i = j2 + 1; continue; }
+      var om = /^<([A-Za-z][\w:-]*)/.exec(tagText);
+      if (!om) { nodes.push(tagText); i = j2 + 1; continue; }
+      var tag = om[1].toLowerCase();
+      if (/\/\s*>$/.test(tagText) || isVoidHtmlTag(tag)) {
+        nodes.push(tagText);
+        i = j2 + 1;
+        continue;
+      }
+      var depth = 1, k = j2 + 1;
+      while (k < n && depth > 0) {
+        var lt = html.indexOf('<', k);
+        if (lt < 0) { k = n; break; }
+        if (html.substr(lt, 4) === '<!--') {
+          var cend = html.indexOf('-->', lt + 4);
+          k = cend < 0 ? n : cend + 3;
+          continue;
+        }
+        var gt = lt + 1, q2 = '';
+        while (gt < n) {
+          var c2 = html.charAt(gt);
+          if (q2) { if (c2 === q2) q2 = ''; }
+          else if (c2 === '"' || c2 === "'") q2 = c2;
+          else if (c2 === '>') break;
+          gt++;
+        }
+        if (gt >= n) { k = n; break; }
+        var t2 = html.slice(lt, gt + 1);
+        if (t2.charAt(1) === '/') {
+          var cm = /^<\/([A-Za-z][\w:-]*)/.exec(t2);
+          if (cm && cm[1].toLowerCase() === tag) {
+            depth--;
+            if (depth === 0) { k = gt + 1; break; }
+          }
+        } else if (t2.charAt(1) !== '!' && t2.charAt(1) !== '?') {
+          var om2 = /^<([A-Za-z][\w:-]*)/.exec(t2);
+          if (om2) {
+            var tn = om2[1].toLowerCase();
+            if (tn === tag && !/\/\s*>$/.test(t2) && !isVoidHtmlTag(tn)) depth++;
+          }
+        }
+        k = gt + 1;
+      }
+      if (depth !== 0) { nodes.push(html.slice(i)); break; }
+      nodes.push(html.slice(i, k));
+      i = k;
+    }
+    return nodes;
+  }
+
+  function openCloseHtmlNode(node) {
+    if (typeof node !== 'string' || node.charAt(0) !== '<') return null;
+    var gt = node.indexOf('>');
+    if (gt < 0) return null;
+    var m = /^<([A-Za-z][\w:-]*)/.exec(node.slice(0, gt + 1));
+    if (!m) return null;
+    var tag = m[1];
+    var closeRe = new RegExp('</' + tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*>$', 'i');
+    var cm = closeRe.exec(node);
+    if (!cm) return null;
+    return {
+      tag: tag,
+      openTag: node.slice(0, gt + 1),
+      closeTag: node.slice(node.length - cm[0].length),
+      inner: node.slice(gt + 1, node.length - cm[0].length)
+    };
+  }
+
+  function stripHtmlId(openTag) {
+    return openTag.replace(/\s+id\s*=\s*(?:"[^"]*"|'[^']*')/i, '');
+  }
+
+  var _utf8Encoder = null;
+  function utf8ByteLength(s) {
+    s = String(s == null ? '' : s);
+    if (typeof TextEncoder !== 'undefined') {
+      if (!_utf8Encoder) _utf8Encoder = new TextEncoder();
+      return _utf8Encoder.encode(s).length;
+    }
+    return unescape(encodeURIComponent(s)).length;
+  }
+
+  function splitHtmlNode(node, maxBytes) {
+    if (typeof node !== 'string' || utf8ByteLength(node) <= maxBytes) return [node];
+    if (node.charAt(0) !== '<') return [node];
+    var parts = openCloseHtmlNode(node);
+    if (!parts || isVoidHtmlTag(parts.tag.toLowerCase())) return [node];
+    var overhead = utf8ByteLength(parts.openTag) + utf8ByteLength(parts.closeTag);
+    var innerLimit = maxBytes - overhead;
+    if (innerLimit <= 0) return [node];
+    var children = parseHtmlNodes(parts.inner);
+    var chunks = splitHtmlSequence(children, innerLimit);
+    if (chunks.length <= 1) return [node];
+    var out = [];
+    for (var i = 0; i < chunks.length; i++) {
+      var open = i === 0 ? parts.openTag : stripHtmlId(parts.openTag);
+      out.push(open + chunks[i] + parts.closeTag);
+    }
+    return out;
+  }
+
+  function splitHtmlSequence(nodes, maxBytes) {
+    var units = [];
+    nodes.forEach(function (node) {
+      if (typeof node === 'string' && node.charAt(0) === '<' && utf8ByteLength(node) > maxBytes) {
+        var pieces = splitHtmlNode(node, maxBytes);
+        for (var p = 0; p < pieces.length; p++) units.push(pieces[p]);
+      } else {
+        units.push(node);
+      }
+    });
+    var chunks = [], cur = [], curLen = 0;
+    units.forEach(function (u) {
+      var len = utf8ByteLength(u);
+      if (cur.length && curLen + len > maxBytes) {
+        chunks.push(cur.join(''));
+        cur = [];
+        curLen = 0;
+      }
+      cur.push(u);
+      curLen += len;
+    });
+    if (cur.length) chunks.push(cur.join(''));
+    return chunks;
+  }
+
+  function splitHtmlBlocks(html, maxBytes) {
+    html = String(html == null ? '' : html);
+    if (!(maxBytes > 0)) return [html];
+    var nodes = parseHtmlNodes(html);
+    if (!nodes.length) return [html];
+    var chunks = splitHtmlSequence(nodes, maxBytes);
+    return chunks.length ? chunks : [html];
+  }
+
   // ---------------------------------------------------------------------
   // Сборка EPUB
   // ---------------------------------------------------------------------
-  function buildEpub(doc, binaries, meta) {
+  function buildEpub(doc, binaries, meta, options) {
+    var opts = options || {};
+    var splitEnabled = opts.splitLargeChapters === true || opts.splitLargeChapters === 1;
+    var maxChapterKb = Number(opts.maxChapterKb);
+    if (!(maxChapterKb > 0)) maxChapterKb = 100;
+    var maxChapterBytes = maxChapterKb * 1024;
+
     var zip = new JSZip();
 
     // Корневой конфигурационный слой обязателен, mimetype без сжатия.
@@ -472,10 +724,13 @@
       'body { font-family: sans-serif; line-height: 1.5; }',
       'h1 { font-size: 1.4em; } h2 { font-size: 1.2em; } h3 { font-size: 1.1em; }',
       'p { margin: .5em 0; text-indent: 1.2em; }',
+      '.empty-line { text-indent: 0; }',
       'blockquote { margin: .8em 1.2em; border-left: 2px solid #bbb; padding-left: .6em; font-style: italic; }',
+      'blockquote p { text-indent: 0; }',
       '.poem { margin: .8em 0; } .poem-title, .poem .text-author { text-align: center; font-style: italic; text-indent: 0; }',
       '.verse { text-indent: 0; }',
       '.text-author { text-align: right; text-indent: 0; font-style: italic; }',
+      '.date { text-align: right; text-indent: 0; font-style: italic; }',
       'table { border-collapse: collapse; } td, th { border: 1px solid #888; padding: 2px 6px; }',
       'img { max-width: 100%; }',
       '.cover { margin: 0; padding: 0; text-align: center; }',
@@ -504,10 +759,11 @@
     var idMap = buildIdMap(doc);
     var noteIds = collectNoteIds(doc);
     var serializer = new Serializer(binaries, idMap, noteIds);
+    serializer.tocEnabled = splitEnabled;
     var chapters = [];
     var bodies = byTag(doc, 'body');
-    var mainBodies = bodies.filter(function (b) { return attr(b, 'name') !== 'notes'; });
-    var notesBodies = bodies.filter(function (b) { return attr(b, 'name') === 'notes'; });
+    var mainBodies = bodies.filter(function (b) { return !isNoteBodyName(attr(b, 'name')); });
+    var notesBodies = bodies.filter(function (b) { return isNoteBodyName(attr(b, 'name')); });
     if (!mainBodies.length) mainBodies = bodies;
 
     function headingOf(el) {
@@ -523,16 +779,30 @@
       }
       return '';
     }
+
+    function renderChapterHtml(node, collectToc) {
+      serializer.tocEntries = [];
+      serializer.sectionNesting = 0;
+      serializer.tocEnabled = !!(splitEnabled && collectToc);
+      var html = serializer.sectionBody(node);
+      var entries = serializer.tocEntries || [];
+      serializer.tocEnabled = false;
+      serializer.tocEntries = [];
+      return { html: html, tocEntries: entries };
+    }
+
     function pushBodySections(body, baseTitle, startIndex) {
       var n = 0;
       var sections = directChildren(body, 'section');
       if (!sections.length) {
-        chapters.push({ title: baseTitle || '', html: serializer.sectionBody(body) });
+        var r0 = renderChapterHtml(body, false);
+        chapters.push({ title: baseTitle || '', html: r0.html, tocEntries: r0.tocEntries });
         return 1;
       }
       sections.forEach(function (sec, i) {
         var title = headingOf(sec) || (baseTitle || ('Глава ' + (startIndex + i + 1)));
-        chapters.push({ title: title, html: serializer.sectionBody(sec) });
+        var r = renderChapterHtml(sec, true);
+        chapters.push({ title: title, html: r.html, tocEntries: r.tocEntries });
         n++;
       });
       return n;
@@ -541,22 +811,28 @@
     var idx = 0;
     mainBodies.forEach(function (body) { idx += pushBodySections(body, null, idx); });
     serializer.inNotes = true;
+    serializer.tocEnabled = false;
     notesBodies.forEach(function (body) {
-      // примечания собираем в одну главу, все секции инлайн (с сохранением id-янкорей)
-      chapters.push({ title: 'Примечания', html: serializer.sectionBody(body), notes: true });
+      // каждое тело примечаний/комментариев — отдельная глава (с сохранением id-якорей)
+      var nm = String(attr(body, 'name') || '').toLowerCase();
+      var label = headingOf(body) || (nm === 'comments' ? 'Комментарии' : 'Примечания');
+      chapters.push({ title: label, html: serializer.sectionBody(body), notes: true });
       idx++;
     });
     serializer.inNotes = false;
+    serializer.tocEnabled = false;
 
     if (!chapters.length) {
       var whole = doc.documentElement;
-      chapters.push({ title: (meta.title || 'Book').trim(), html: serializer.sectionBody(whole) });
+      var rw = renderChapterHtml(whole, false);
+      chapters.push({ title: (meta.title || 'Book').trim(), html: rw.html, tocEntries: rw.tocEntries });
     }
 
     // Аннотация (<annotation>) — отдельной главой в начале книги.
     var titleInfoEl = directChild(directChild(doc.documentElement, 'description'), 'title-info');
     var annotationEl = directChild(titleInfoEl, 'annotation');
     if (annotationEl) {
+      serializer.tocEnabled = false;
       var annHtml = '';
       for (var an = annotationEl.firstChild; an; an = an.nextSibling) {
         if (an.nodeType === 1) annHtml += serializer.block(an, 1);
@@ -573,34 +849,71 @@
       if (ch.html && ch.html.indexOf('\u0000NOTE_BACK:') >= 0) ch.html = serializer.replaceBacklinks(ch.html);
     });
 
+    // Разбиение крупных глав на части (опция; по умолчанию выкл).
+    var fileEntries = [];
+    chapters.forEach(function (ch, ci) {
+      var htmls = splitEnabled ? splitHtmlBlocks(ch.html, maxChapterBytes) : [ch.html];
+      ch.parts = [];
+      htmls.forEach(function (h, pi) {
+        var ent = { html: h, chapter: ch, chapterIndex: ci, partIndex: pi, file: '' };
+        fileEntries.push(ent);
+        ch.parts.push(ent);
+      });
+    });
+    fileEntries.forEach(function (ent, k) {
+      ent.file = 'chapter-' + (k + 1) + '.xhtml';
+    });
+    chapters.forEach(function (ch) {
+      ch.file = ch.parts[0].file;
+    });
+
     // --- Кросс-главные якоря: href="#id" → "chapter-N.xhtml#id" ----------
     var idToFile = {};
-    chapters.forEach(function (ch, i) {
+    fileEntries.forEach(function (ent) {
       var re = /id="([^"]+)"/g, m;
-      while ((m = re.exec(ch.html))) {
-        if (!(m[1] in idToFile)) idToFile[m[1]] = 'chapter-' + (i + 1) + '.xhtml';
+      while ((m = re.exec(ent.html))) {
+        if (!(m[1] in idToFile)) idToFile[m[1]] = ent.file;
       }
     });
-    chapters.forEach(function (ch, i) {
-      var own = 'chapter-' + (i + 1) + '.xhtml';
-      ch.html = ch.html.replace(/href="#([^"]+)"/g, function (all, id) {
+    fileEntries.forEach(function (ent) {
+      var own = ent.file;
+      ent.html = ent.html.replace(/href="#([^"]+)"/g, function (all, id) {
         var f = idToFile[id];
         return f && f !== own ? 'href="' + f + '#' + id + '"' : all;
       });
     });
 
+    // --- Вложенное оглавление (при включённой опции) --------------------
+    function chapterTocNode(ch) {
+      var node = { title: ch.title, src: ch.file, children: [] };
+      var entries = ch.tocEntries || [];
+      var stack = [{ depth: 0, node: node }];
+      entries.forEach(function (e) {
+        if (!e || !e.title) return;
+        var file = idToFile[e.id] || ch.file;
+        var child = { title: e.title, src: file + '#' + e.id, children: [] };
+        while (stack.length > 1 && stack[stack.length - 1].depth >= e.depth) stack.pop();
+        stack[stack.length - 1].node.children.push(child);
+        stack.push({ depth: e.depth, node: child });
+      });
+      return node;
+    }
+    var tocNodes = chapters.map(chapterTocNode);
+
     // --- Запись глав ----------------------------------------------------
     var manifest = [{ id: 'css', href: 'styles.css', mediaType: 'text/css' }];
     var spine = [];
-    var navPoints = [];
 
-    chapters.forEach(function (ch, i) {
-      var fid = 'ch' + (i + 1);
-      var fname = 'chapter-' + (i + 1) + '.xhtml';
-      oebps.file(fname, wrapChapter(ch.title, ch.html, meta.lang, { notes: !!ch.notes }));
+    fileEntries.forEach(function (ent, k) {
+      var ch = ent.chapter;
+      var fid = 'ch' + (k + 1);
+      var fname = ent.file;
+      oebps.file(fname, wrapChapter(ch.title, ent.html, meta.lang, {
+        notes: !!ch.notes,
+        noHeading: ent.partIndex > 0
+      }));
       manifest.push({ id: fid, href: fname, mediaType: 'application/xhtml+xml' });
       spine.push(fid);
-      navPoints.push({ id: fid, src: fname, title: ch.title });
     });
 
     // Картинки: пишем бинарники, которые встречаются в html глав, и обложку.
@@ -610,7 +923,7 @@
       var b = binaries[bid];
       var fname = 'images/' + b.file;
       var used = false;
-      chapters.forEach(function (ch) { if (ch.html.indexOf('images/' + b.file) >= 0) used = true; });
+      fileEntries.forEach(function (ent) { if (ent.html.indexOf('images/' + b.file) >= 0) used = true; });
       used = used || !!b.isCover;
       if (used) oebps.file(fname, b.data);
       if (b.isCover) coverId = imageManifest.length;
@@ -631,11 +944,11 @@
     guide.unshift({ type: 'cover', href: 'cover.xhtml', title: 'Cover' });
 
     // nav.xhtml (EPUB 3)
-    oebps.file('nav.xhtml', buildNav(meta, chapters, navPoints, meta.lang));
+    oebps.file('nav.xhtml', buildNav(meta, tocNodes, meta.lang));
     manifest.push({ id: 'nav', href: 'nav.xhtml', mediaType: 'application/xhtml+xml', props: 'nav' });
 
     // toc.ncx (EPUB 2)
-    oebps.file('toc.ncx', buildNcx(meta, navPoints));
+    oebps.file('toc.ncx', buildNcx(meta, tocNodes));
     manifest.push({ id: 'ncx', href: 'toc.ncx', mediaType: 'application/x-dtbncx+xml' });
 
     // content.opf
@@ -668,37 +981,47 @@
 
   function wrapChapter(title, body, lang, opts) {
     var bodyTag = (opts && opts.notes) ? '<body id="notes" class="notes">' : '<body>';
+    var heading = (opts && opts.noHeading) ? '' : '<h1>' + escapeXml(title) + '</h1>\n';
     return '<?xml version="1.0" encoding="UTF-8"?>\n' +
       '<!DOCTYPE html>\n' +
       '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="' + escapeXml(lang) + '" lang="' + escapeXml(lang) + '">\n' +
       '<head><meta charset="UTF-8"/><title>' + escapeXml(title) + '</title>' +
       '<link rel="stylesheet" type="text/css" href="styles.css"/></head>\n' +
-      bodyTag + '\n<h1>' + escapeXml(title) + '</h1>\n' + body + '\n</body>\n</html>';
+      bodyTag + '\n' + heading + body + '\n</body>\n</html>';
   }
 
-  function buildNav(meta, chapters, navPoints, lang) {
-    var lis = navPoints.map(function (np) {
-      return '<li><a href="' + escapeXml(np.src) + '">' + escapeXml(np.title) + '</a></li>';
-    }).join('\n');
+  function renderNavList(nodes) {
+    return '<ol>\n' + nodes.map(function (n) {
+      var kids = (n.children && n.children.length) ? '\n' + renderNavList(n.children) : '';
+      return '<li><a href="' + escapeXml(n.src) + '">' + escapeXml(n.title) + '</a>' + kids + '</li>';
+    }).join('\n') + '\n</ol>';
+  }
+
+  function buildNav(meta, tocNodes, lang) {
     return '<?xml version="1.0" encoding="UTF-8"?>\n' +
       '<!DOCTYPE html>\n' +
       '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="' + escapeXml(lang) + '" lang="' + escapeXml(lang) + '">\n' +
       '<head><meta charset="UTF-8"/><title>Table of Contents</title></head>\n' +
-      '<body><nav epub:type="toc" id="toc"><h1>' + escapeXml(meta.title) + '</h1><ol>\n' + lis + '\n</ol></nav></body>\n</html>';
+      '<body><nav epub:type="toc" id="toc"><h1>' + escapeXml(meta.title) + '</h1>' + renderNavList(tocNodes) + '</nav></body>\n</html>';
   }
 
-  function buildNcx(meta, navPoints) {
-    var points = navPoints.map(function (np, i) {
-      return '<navPoint id="' + escapeXml(np.id) + '" playOrder="' + (i + 1) + '">' +
-        '<navLabel><text>' + escapeXml(np.title) + '</text></navLabel>' +
-        '<content src="' + escapeXml(np.src) + '"/>' +
-        '</navPoint>';
-    }).join('\n');
+  function buildNcx(meta, tocNodes) {
+    var playOrder = 0, idCounter = 0;
+    function renderNavPoints(nodes) {
+      return nodes.map(function (n) {
+        var id = 'np' + (++idCounter);
+        var inner = (n.children && n.children.length) ? '\n' + renderNavPoints(n.children) + '\n' : '';
+        return '<navPoint id="' + escapeXml(id) + '" playOrder="' + (++playOrder) + '">' +
+          '<navLabel><text>' + escapeXml(n.title) + '</text></navLabel>' +
+          '<content src="' + escapeXml(n.src) + '"/>' + inner +
+          '</navPoint>';
+      }).join('\n');
+    }
     return '<?xml version="1.0" encoding="UTF-8"?>\n' +
       '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">\n' +
       '<head><meta name="dtb:uid" content="' + escapeXml(meta.uid) + '"/></head>\n' +
       '<docTitle><text>' + escapeXml(meta.title) + '</text></docTitle>\n' +
-      '<navMap>\n' + points + '\n</navMap>\n</ncx>';
+      '<navMap>\n' + renderNavPoints(tocNodes) + '\n</navMap>\n</ncx>';
   }
 
   function buildOpf(meta, manifest, spine, imageManifest, coverId, guide) {
@@ -770,21 +1093,19 @@
   // ---------------------------------------------------------------------
   // Главная функция
   // ---------------------------------------------------------------------
-  // input: ArrayBuffer с данными FB2-файла; options: { sourceName }
-  function convertFB2(input) {
-    if (typeof JSZip === 'undefined') {
-      return Promise.reject(new Error('JSZip is required to build EPUB'));
-    }
+  function parseFb2Document(input) {
     var text = decodeFB2(input);
     text = fixCommonXmlEntities(text);
     text = escapeInvalidXmlAmpersands(text);
     var parser = new DOMParser();
     var doc = parser.parseFromString(text, 'text/xml');
     if (doc.getElementsByTagNameNS('*', 'parsererror').length) {
-      return Promise.reject(new Error('Invalid FB2 XML'));
+      throw new Error('Invalid FB2 XML');
     }
+    return doc;
+  }
 
-    // Метаданные
+  function extractFb2Meta(doc) {
     var titleInfo = directChild(directChild(doc.documentElement, 'description'), 'title-info');
     var title = firstText(byTag(titleInfo, 'book-title')) || 'Untitled';
     // Несколько авторов: первый/средний/последний + nickname, каждый <author> — отдельный dc:creator.
@@ -801,10 +1122,42 @@
     var date = '';
     var dateEl = directChild(titleInfo, 'date');
     if (dateEl) date = attr(dateEl, 'value') || deepText(dateEl).trim();
+    return {
+      titleInfo: titleInfo,
+      title: title,
+      authors: authors,
+      author: author,
+      lang: (lang || 'ru').toLowerCase(),
+      date: date
+    };
+  }
+
+  // Быстрые метаданные (для пропуска уже сконвертированных без полной сборки EPUB).
+  function inspectFB2(input) {
+    var doc = parseFb2Document(input);
+    var m = extractFb2Meta(doc);
+    return {
+      title: m.title,
+      authors: m.authors,
+      author: m.author,
+      lang: m.lang,
+      filename: slugify(m.title) + '.epub'
+    };
+  }
+
+  // input: ArrayBuffer с данными FB2-файла;
+  // options: { splitLargeChapters?: boolean, maxChapterKb?: number }
+  function convertFB2(input, options) {
+    if (typeof JSZip === 'undefined') {
+      return Promise.reject(new Error('JSZip is required to build EPUB'));
+    }
+    var doc;
+    try { doc = parseFb2Document(input); } catch (e) { return Promise.reject(e); }
+    var m = extractFb2Meta(doc);
 
     // Обложка
     var coverId = null;
-    var coverEl = directChild(titleInfo, 'coverpage');
+    var coverEl = directChild(m.titleInfo, 'coverpage');
     if (coverEl) {
       var imgEl = directChild(coverEl, 'image');
       if (imgEl) {
@@ -831,23 +1184,23 @@
 
     var meta = {
       uid: 'urn:uuid:' + uuidv4(),
-      title: title,
-      authors: authors,
-      author: author,
-      lang: (lang || 'ru').toLowerCase(),
-      date: date
+      title: m.title,
+      authors: m.authors,
+      author: m.author,
+      lang: m.lang,
+      date: m.date
     };
 
-    return buildEpub(doc, binaries, meta).then(function (blob) {
+    return buildEpub(doc, binaries, meta, options).then(function (blob) {
       return {
         blob: blob,
-        filename: slugify(title) + '.epub',
-        title: title,
-        author: author,
-        authors: authors
+        filename: slugify(m.title) + '.epub',
+        title: m.title,
+        author: m.author,
+        authors: m.authors
       };
     });
   }
 
-  root.FB2 = { convert: convertFB2, sniff: sniffEncoding };
+  root.FB2 = { convert: convertFB2, inspect: inspectFB2, sniff: sniffEncoding };
 })(typeof self !== 'undefined' ? self : this);

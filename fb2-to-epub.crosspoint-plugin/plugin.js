@@ -47,8 +47,16 @@
       remove: 'Remove', selected: 'Selected: {n}',
       convert_upload: 'Convert & upload', convert_upload_n: 'Convert & upload ({n})',
       dest: 'Upload to folder:',
-      optimize: 'Optimize EPUB for e-ink in this browser (built-in firmware optimizer)',
+      optimize: 'Optimize EPUB for the reader (like the built-in optimizer)',
       opt_toggle: 'Optimization settings',
+      book_section: 'Book',
+      skip_existing: "Skip already converted books (don't create copies)",
+      split_chapters: 'Split large chapters + nested TOC',
+      split_size: 'Part size:',
+      split_30: '30 KB (small)',
+      split_100: '100 KB',
+      split_max: '350 KB (X4 max)',
+      split_hint: 'Parts break at paragraph boundaries and start new pages; the chapter remains one TOC entry.',
       opt_quality: 'JPEG quality', opt_device: 'Target device',
       dev_auto: 'Auto (detected)', dev_x4: 'X4 (480×800)', dev_x3: 'X3 (528×792)',
       opt_img: 'Image options', rot_cw: '↻ CW', rot_ccw: '↺ CCW',
@@ -69,12 +77,15 @@
       stage_optimizing: 'optimizing…', stage_optimizing_pct: 'optimizing {pct}%',
       stage_uploading: 'uploading…', stage_uploading_pct: 'uploading {pct}%',
       stage_done: 'done',
-      done_summary: 'Done: {ok} converted, {fail} failed',
+      stage_skipped: 'already converted',
+      done_summary: 'Done: {ok} converted, {skipped} skipped, {fail} failed',
       optimizer_failed: 'EPUB optimizer failed: {msg}',
       name_mode_label: 'File name:',
       name_title_author: 'Title — Author',
       name_title: 'Title only',
       name_source: 'Source file name',
+      progress_label: 'Conversion progress',
+      folder_label: 'Folder on the reader',
     },
     ru: {
       desc: 'Конвертация FB2 / FB2.ZIP в EPUB в этом браузере с загрузкой на ридер.',
@@ -84,8 +95,16 @@
       remove: 'Удалить', selected: 'Выбрано: {n}',
       convert_upload: 'Конвертировать и загрузить', convert_upload_n: 'Конвертировать и загрузить ({n})',
       dest: 'Папка на ридере:',
-      optimize: 'Оптимизировать EPUB под e-ink в браузере (встроенный оптимизатор прошивки)',
+      optimize: 'Оптимизировать EPUB под ридер (как встроенный оптимизатор)',
       opt_toggle: 'Настройки оптимизации',
+      book_section: 'Книга',
+      skip_existing: 'Пропускать уже сконвертированные (не создавать копии)',
+      split_chapters: 'Разбивать большие главы + вложенное оглавление',
+      split_size: 'Размер части:',
+      split_30: '30 КБ (маленькая)',
+      split_100: '100 КБ',
+      split_max: '350 КБ (максимум для X4)',
+      split_hint: 'Части режутся по абзацам и начинают новую страницу; глава остаётся одним пунктом оглавления.',
       opt_quality: 'Качество JPEG', opt_device: 'Целевое устройство',
       dev_auto: 'Авто (определено)', dev_x4: 'X4 (480×800)', dev_x3: 'X3 (528×792)',
       opt_img: 'Параметры изображений', rot_cw: '↻ по часовой', rot_ccw: '↺ против часовой',
@@ -106,15 +125,75 @@
       stage_optimizing: 'оптимизация…', stage_optimizing_pct: 'оптимизация {pct}%',
       stage_uploading: 'загрузка…', stage_uploading_pct: 'загрузка {pct}%',
       stage_done: 'готово',
-      done_summary: 'Готово: сконвертировано {ok}, ошибок {fail}',
+      stage_skipped: 'уже сконвертировано',
+      done_summary: 'Готово: сконвертировано {ok}, пропущено {skipped}, ошибок {fail}',
       optimizer_failed: 'Ошибка оптимизатора EPUB: {msg}',
       name_mode_label: 'Имя файла:',
       name_title_author: 'Название — Автор',
       name_title: 'Только название',
       name_source: 'Исходное имя файла',
+      progress_label: 'Прогресс конвертации',
+      folder_label: 'Папка на ридере',
     }
   };
   var LANG_KEY = 'crosspoint.fb2toepub.lang';
+  var STATE_KEY = 'crosspoint.fb2toepub.settings';
+
+  function defaultUiState() {
+    return {
+      dest: DEFAULT_DEST,
+      folder: DEFAULT_DEST,
+      nameMode: 'title-author',
+      optimize: true,
+      optOpen: false,
+      skipExisting: true,
+      splitLargeChapters: false,
+      maxChapterKb: 100,
+      quality: 85,
+      device: 'auto',
+      handedness: 'right',
+      autoCrop: false,
+      overlap: 5,
+      imageMode: 'none'
+    };
+  }
+
+  function loadUiState() {
+    var st = defaultUiState();
+    try {
+      var raw = window.localStorage.getItem(STATE_KEY);
+      if (raw) {
+        var saved = JSON.parse(raw);
+        if (saved && typeof saved === 'object') {
+          Object.keys(st).forEach(function (k) {
+            if (saved[k] !== undefined && saved[k] !== null) st[k] = saved[k];
+          });
+        }
+      }
+    } catch (e) { /* localStorage может быть недоступен */ }
+    if (st.nameMode !== 'title-author' && st.nameMode !== 'title' && st.nameMode !== 'source') st.nameMode = 'title-author';
+    if (!st.dest || typeof st.dest !== 'string') st.dest = DEFAULT_DEST;
+    if (!st.folder || typeof st.folder !== 'string') st.folder = DEFAULT_DEST;
+    st.optimize = st.optimize !== false;
+    st.optOpen = !!st.optOpen;
+    st.skipExisting = st.skipExisting !== false;
+    st.splitLargeChapters = !!st.splitLargeChapters;
+    st.maxChapterKb = Number(st.maxChapterKb);
+    if ([30, 100, 350].indexOf(st.maxChapterKb) < 0) st.maxChapterKb = 100;
+    st.quality = Number(st.quality);
+    if ([30, 45, 60, 75, 85, 95].indexOf(st.quality) < 0) st.quality = 85;
+    if (typeof st.device !== 'string' || !st.device) st.device = 'auto';
+    st.handedness = st.handedness === 'left' ? 'left' : 'right';
+    st.autoCrop = !!st.autoCrop;
+    st.overlap = Number(st.overlap);
+    if ([5, 10, 15].indexOf(st.overlap) < 0) st.overlap = 5;
+    if (['none', 'hsplit', 'vsplit', 'rotate', 'landscape-rotate'].indexOf(st.imageMode) < 0) st.imageMode = 'none';
+    return st;
+  }
+
+  function saveUiState(state) {
+    try { window.localStorage.setItem(STATE_KEY, JSON.stringify(state)); } catch (e) {}
+  }
 
   CrossPoint.registerPlugin(function (container, api) {
     var ready = null;      // JSZip + FB2
@@ -123,6 +202,8 @@
     var ensuredDirs = {};
     var i18nEls = [];
     var uiButtons = [];
+    var uiState = loadUiState();
+    var localFiles = []; // выбранные локальные файлы (File нельзя сохранить в localStorage)
 
     var langSetting = 'auto';
     try { langSetting = window.localStorage.getItem(LANG_KEY) || 'auto'; } catch (e) {}
@@ -740,15 +821,44 @@
       return { states: states, covers: covers, separators: separators };
     }
 
-    // Один файл: чтение → (распаковка) → FB2→EPUB → (оптимизация) → запись.
-    async function processTask(task, destDir, optimize, report, optSettings, naming) {
+    // Один файл: чтение → (распаковка) → проверка «уже сконвертировано» →
+    // FB2→EPUB → (оптимизация) → запись.
+    async function processTask(task, destDir, optimize, report, optSettings, naming, convertOptions) {
       await ensureDeps();
+      var nameMode = (naming && naming.nameMode) || 'title-author';
+      var skipExisting = !!(naming && naming.skipExisting);
+      var reservedNames = naming && naming.reserved;
+      if (skipExisting && nameMode === 'source') {
+        var srcBasePre = sanitizeBaseName(task.name);
+        if (srcBasePre && reservedNames && isNameTaken(reservedNames, srcBasePre + '.epub')) {
+          report(1, L('stage_skipped'));
+          return { skipped: true, filename: srcBasePre + '.epub' };
+        }
+      }
       report(0.05, L('stage_reading'));
       var ab = await task.read();
       report(0.15, L('stage_unpacking'));
       var fb2Buf = isZip(task.name) ? await fileFromZip(ab, task.name) : ab;
+      if (skipExisting && nameMode !== 'source') {
+        try {
+          var insp = window.FB2.inspect ? window.FB2.inspect(fb2Buf) : null;
+          var preBase = '';
+          if (insp) {
+            if (nameMode === 'title-author') {
+              var ia = insp.authors || (insp.author ? [insp.author] : []);
+              preBase = buildTitleAuthorBase(insp.title, ia[0] || '');
+            } else {
+              preBase = insp.filename ? String(insp.filename).replace(/\.epub$/i, '') : '';
+            }
+          }
+          if (preBase && reservedNames && isNameTaken(reservedNames, preBase + '.epub')) {
+            report(1, L('stage_skipped'));
+            return { skipped: true, filename: preBase + '.epub' };
+          }
+        } catch (e) { /* если метаданные не прочитались — обычный путь */ }
+      }
       report(0.25, L('stage_converting'));
-      var res = await window.FB2.convert(fb2Buf);
+      var res = await window.FB2.convert(fb2Buf, convertOptions || {});
       var outBlob = res.blob;
       if (optimize) {
         report(0.48, L('stage_optimizing'));
@@ -776,7 +886,6 @@
       // название» (slugify из fb2.js) или исходное имя .fb2/.fb2.zip;
       // при совпадении — суффикс « (2)», « (3)»…
       var baseName = res.filename.replace(/\.epub$/i, '');
-      var nameMode = (naming && naming.nameMode) || 'title-author';
       if (nameMode === 'source') {
         var srcBase = sanitizeBaseName(task.name);
         if (srcBase) baseName = srcBase;
@@ -801,6 +910,13 @@
       var nameMode = (args.nameMode === 'title' || args.nameMode === 'source' || args.nameMode === 'title-author')
         ? args.nameMode
         : ((args.keepName === true || args.keepName === 1) ? 'source' : 'title-author');
+      var skipExisting = args.skipExisting === undefined
+        ? true
+        : (args.skipExisting === true || args.skipExisting === 1);
+      var convertOptions = {
+        splitLargeChapters: args.splitLargeChapters === true || args.splitLargeChapters === 1,
+        maxChapterKb: Number(args.maxChapterKb) > 0 ? Number(args.maxChapterKb) : 100
+      };
       var names = await fetchDirNames(destDir);
       // URL-декодирование имени (в args.path путь может быть %-закодирован).
       var srcName = String(args.path);
@@ -813,7 +929,8 @@
       var res = await processTask({
         name: srcBase,
         read: function () { return fetchAsBuffer(String(args.path)); }
-      }, destDir, optimize, function () {}, defaultOptSettings(), { nameMode: nameMode, reserved: names });
+      }, destDir, optimize, function () {}, defaultOptSettings(),
+      { nameMode: nameMode, reserved: names, skipExisting: skipExisting }, convertOptions);
       // Результат не должен превышать лимит 192 байт на поле `result` в
       // /api/plugin-jobs (char[192]), поэтому путь/файл не возвращаем.
       return { ok: true };
@@ -830,7 +947,7 @@
       st.textContent = [
         '#plugin-container { grid-template-columns: minmax(0, 1fr); }',
         '#plugin-container > .card { min-width: 0; max-width: 100%; box-sizing: border-box; }',
-        '.fb2x { box-sizing: border-box; min-width: 0; max-width: 100%; overflow-wrap: anywhere; padding: 12px 4px; }',
+        '.fb2x { box-sizing: border-box; min-width: 0; max-width: 100%; overflow-wrap: anywhere; padding: 12px 4px; color: var(--font-color, inherit); }',
         '.fb2x * { box-sizing: border-box; }',
         '.fb2x h2 { margin: 0 0 8px; }',
         '.fb2x h3 { font-size: 16px; line-height: 1.3; margin: 10px 0 6px; }',
@@ -844,26 +961,35 @@
         '.fb2x .fb2x-select { position: relative; display: block; width: 100%; min-width: 0; }',
         '.fb2x .fb2x-select::after { content: ""; position: absolute; right: 14px; top: 50%; width: 9px; height: 9px; margin-top: -7px; border-right: 2px solid var(--muted-color, #8a8f98); border-bottom: 2px solid var(--muted-color, #8a8f98); transform: rotate(45deg); pointer-events: none; }',
         '.fb2x .fb2x-drop { border: 2px dashed var(--control-border, #b9c6d8); border-radius: 8px; padding: 16px 12px; text-align: center; cursor: pointer; }',
+        '.fb2x .fb2x-drop.fb2x-dragover { border-color: var(--accent-color, #b9c6d8); background: var(--accent-color-10, #eef3fa); }',
         '.fb2x .fb2x-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; }',
-        '.fb2x .fb2x-check { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; cursor: pointer; font-size: 15px; }',
+        '.fb2x .fb2x-check { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; cursor: pointer; font-size: 15px; }',
         '.fb2x .fb2x-check input { width: 18px !important; height: 18px; margin: 0; flex: 0 0 auto; }',
         '.fb2x .fb2x-panel { border: 1px solid var(--border-color, #dde3ea); border-radius: 8px; padding: 10px 12px; margin: 6px 0 10px; font-size: 14px; min-width: 0; }',
         '.fb2x .fb2x-panel.fb2x-disabled { opacity: .5; }',
+        '.fb2x .fb2x-sec.fb2x-disabled { opacity: .5; }',
         '.fb2x .fb2x-details { margin: 6px 0 10px; }',
-        '.fb2x .fb2x-details > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 6px 2px; font-size: 15px; font-weight: 600; user-select: none; }',
+        '.fb2x .fb2x-details > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 2px; font-size: 15px; font-weight: 600; user-select: none; }',
         '.fb2x .fb2x-details > summary::-webkit-details-marker { display: none; }',
         '.fb2x .fb2x-details > summary::before { content: "\\25B8"; display: inline-block; width: 14px; text-align: center; font-size: 12px; color: var(--muted-color, #8a8f98); }',
         '.fb2x .fb2x-details[open] > summary::before { content: "\\25BE"; }',
         '.fb2x .fb2x-sec { margin: 8px 0; min-width: 0; }',
         '.fb2x .fb2x-sec-title { font-weight: 600; margin-bottom: 4px; }',
+        '.fb2x .fb2x-split-sub { margin: 2px 0 4px 26px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }',
+        '.fb2x .fb2x-split-sub label { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 4px; font-size: 15px; }',
+        '.fb2x .fb2x-split-sub.fb2x-disabled { opacity: .5; }',
+        '.fb2x .fb2x-split-hint { margin: 0 0 6px 26px; font-size: 13px; color: var(--muted-color, #555); }',
         '.fb2x .fb2x-radio { display: flex; flex-wrap: wrap; gap: 6px 14px; }',
-        '.fb2x .fb2x-radio label { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-size: 15px; cursor: pointer; }',
+        '.fb2x .fb2x-radio label { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-size: 15px; cursor: pointer; }',
         '.fb2x .fb2x-radio input { width: 18px !important; height: 18px; margin: 0; flex: 0 0 auto; }',
-        '.fb2x button.fb2x-btn { min-height: 42px; padding: 8px 14px; font-size: 15px; line-height: 1.2; border-radius: 8px; border: 1px solid var(--button-bg, #4a7a62); background: var(--button-bg, #4a7a62); color: var(--button-text, #fff); flex: 0 0 auto; }',
+        '.fb2x button.fb2x-btn { min-height: 48px; padding: 8px 14px; font-size: 15px; line-height: 1.2; border-radius: 8px; border: 1px solid var(--button-bg, #4a7a62); background: var(--button-bg, #4a7a62); color: var(--button-text, #fff); flex: 0 0 auto; }',
         '.fb2x button.fb2x-btn:disabled { opacity: .55; }',
         '.fb2x .fb2x-list-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0; min-width: 0; }',
         '.fb2x .fb2x-list-row > span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
         '.fb2x .fb2x-muted { font-size: 14px; color: var(--muted-color, #555); }',
+        '.fb2x .fb2x-status { color: var(--font-color, #2c3e50); }',
+        '.fb2x .fb2x-status.fb2x-error { color: var(--danger-color, #c0392b); }',
+        '.fb2x .fb2x-icon-btn { min-width: 44px; min-height: 44px; padding: 0 10px; font-size: 20px; line-height: 1; border: 0; background: transparent; color: var(--muted-color, #555); cursor: pointer; }',
         '.fb2x progress { width: 100%; }',
         '@media (max-width: 640px) {',
         '  #plugin-fb2-to-epub { padding: 16px !important; }',
@@ -914,6 +1040,7 @@
     });
     langSel.onchange = function () {
       if (busy) { langSel.value = langSetting; return; }
+      persistState();
       langSetting = langSel.value;
       try { window.localStorage.setItem(LANG_KEY, langSetting); } catch (e) {}
       // Пересобираем всю карточку, чтобы перевести все подписи
@@ -932,10 +1059,13 @@
     var bar = document.createElement('progress');
     bar.max = 100; bar.value = 0;
     bar.style.width = '100%';
+    bar.setAttribute('aria-label', L('progress_label'));
     progressWrap.appendChild(bar);
     var status = document.createElement('div');
-    status.className = 'fb2x-muted';
+    status.className = 'fb2x-muted fb2x-status';
     status.style.wordBreak = 'break-word';
+    status.setAttribute('role', 'status');
+    status.setAttribute('aria-live', 'polite');
     status.textContent = '';
     progressWrap.appendChild(status);
 
@@ -945,7 +1075,7 @@
     }
     function setStatus(msg, isErr) {
       status.textContent = msg;
-      status.style.color = isErr ? '#c0392b' : '#2c3e50';
+      status.classList.toggle('fb2x-error', !!isErr);
     }
 
     function setBusy(v) {
@@ -955,6 +1085,7 @@
 
     function makeButton(label, onClick) {
       var b = document.createElement('button');
+      b.type = 'button';
       b.textContent = label;
       b.className = 'fb2-btn fb2x-btn';
       b.onclick = onClick;
@@ -973,6 +1104,9 @@
 
     var dropZone = document.createElement('div');
     dropZone.className = 'fb2x-drop';
+    dropZone.setAttribute('role', 'button');
+    dropZone.tabIndex = 0;
+    dropZone.setAttribute('aria-label', L('drop'));
     bindText(dropZone, 'drop');
     var fileInput = document.createElement('input');
     fileInput.type = 'file';
@@ -980,18 +1114,23 @@
     fileInput.accept = '.fb2,.zip,.fb2.zip,.xml';
     fileInput.style.display = 'none';
     dropZone.onclick = function () { fileInput.click(); };
-    dropZone.ondragover = function (e) { e.preventDefault(); dropZone.style.background = '#eef3fa'; };
-    dropZone.ondragleave = function () { dropZone.style.background = ''; };
+    dropZone.onkeydown = function (e) {
+      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+        e.preventDefault();
+        fileInput.click();
+      }
+    };
+    dropZone.ondragover = function (e) { e.preventDefault(); dropZone.classList.add('fb2x-dragover'); };
+    dropZone.ondragleave = function () { dropZone.classList.remove('fb2x-dragover'); };
     dropZone.ondrop = function (e) {
       e.preventDefault();
-      dropZone.style.background = '';
+      dropZone.classList.remove('fb2x-dragover');
       addLocalFiles(e.dataTransfer.files);
     };
     fileInput.onchange = function () { addLocalFiles(fileInput.files); fileInput.value = ''; };
     sec1.appendChild(dropZone);
     sec1.appendChild(fileInput);
 
-    var localFiles = []; // { file, name }
     var localList = document.createElement('div');
     localList.style.margin = '6px 0';
     sec1.appendChild(localList);
@@ -1008,8 +1147,11 @@
         var n = document.createElement('span');
         n.textContent = item.name;
         var x = document.createElement('button');
+        x.type = 'button';
+        x.className = 'fb2x-icon-btn';
         x.textContent = '×';
         x.title = L('remove');
+        x.setAttribute('aria-label', L('remove'));
         x.onclick = function () { localFiles.splice(idx, 1); renderLocalList(); };
         row.appendChild(n); row.appendChild(x);
         localList.appendChild(row);
@@ -1040,7 +1182,7 @@
     bindText(destLabel, 'dest');
     var destInput = document.createElement('input');
     destInput.type = 'text';
-    destInput.value = DEFAULT_DEST;
+    destInput.value = uiState.dest || DEFAULT_DEST;
     destLabel.appendChild(destInput);
     optsRow.appendChild(destLabel);
     sec1.appendChild(optsRow);
@@ -1057,9 +1199,10 @@
     [['title-author', L('name_title_author')], ['title', L('name_title')], ['source', L('name_source')]].forEach(function (o) {
       var opt = document.createElement('option');
       opt.value = o[0]; opt.textContent = o[1];
-      if (o[0] === 'title-author') opt.selected = true;
+      if (o[0] === (uiState.nameMode || 'title-author')) opt.selected = true;
       nameSel.appendChild(opt);
     });
+    if (!nameSel.value) nameSel.value = 'title-author';
     nameLabel.appendChild(wrapSelect(nameSel));
     nameRow.appendChild(nameLabel);
     sec1.appendChild(nameRow);
@@ -1073,7 +1216,7 @@
     optRow.style.margin = '8px 0';
     var optCheck = document.createElement('input');
     optCheck.type = 'checkbox';
-    optCheck.checked = true;
+    optCheck.checked = uiState.optimize !== false;
     optRow.appendChild(optCheck);
     optRow.appendChild(document.createTextNode(' '));
     var optLabel = document.createElement('span');
@@ -1083,6 +1226,7 @@
 
     var optDetails = document.createElement('details');
     optDetails.className = 'fb2x-details';
+    optDetails.open = !!uiState.optOpen;
     var optSummary = document.createElement('summary');
     optSummary.textContent = L('opt_toggle');
     optDetails.appendChild(optSummary);
@@ -1092,12 +1236,20 @@
     optDetails.appendChild(optPanel);
     sec1.appendChild(optDetails);
 
-    // Если оптимизация выключена — все её настройки недоступны для клика.
+    // Если оптимизация выключена — настройки оптимизатора недоступны для клика;
+    // опции «Книги» (пропуск/разбиение) остаются активными.
     function syncOptControls() {
       var disabled = !optCheck.checked;
-      optPanel.classList.toggle('fb2x-disabled', disabled);
+      var secs = optPanel.querySelectorAll('.fb2x-sec');
+      for (var j = 0; j < secs.length; j++) {
+        if (secs[j].classList.contains('fb2x-book-group')) continue;
+        secs[j].classList.toggle('fb2x-disabled', disabled);
+      }
       var controls = optPanel.querySelectorAll('input, select');
-      for (var i = 0; i < controls.length; i++) controls[i].disabled = disabled;
+      for (var i = 0; i < controls.length; i++) {
+        if (controls[i].closest && controls[i].closest('.fb2x-book-group')) continue;
+        controls[i].disabled = disabled;
+      }
     }
     optCheck.onchange = syncOptControls;
 
@@ -1127,15 +1279,80 @@
       return wrap;
     }
 
+    // --- Группа «Книга»: пропуск уже сконвертированных и разбиение глав ---
+    var bookSec = document.createElement('div');
+    bookSec.className = 'fb2x-sec fb2x-book-group';
+    var bookTitle = document.createElement('div');
+    bookTitle.className = 'fb2x-sec-title';
+    bindText(bookTitle, 'book_section');
+    bookSec.appendChild(bookTitle);
+
+    var skipRow = document.createElement('label');
+    skipRow.className = 'fb2x-check';
+    var skipCheck = document.createElement('input');
+    skipCheck.type = 'checkbox';
+    skipCheck.checked = uiState.skipExisting !== false;
+    skipRow.appendChild(skipCheck);
+    var skipText = document.createElement('span');
+    bindText(skipText, 'skip_existing');
+    skipRow.appendChild(skipText);
+    bookSec.appendChild(skipRow);
+
+    var splitRow = document.createElement('label');
+    splitRow.className = 'fb2x-check';
+    var splitCheck = document.createElement('input');
+    splitCheck.type = 'checkbox';
+    splitCheck.checked = !!uiState.splitLargeChapters;
+    splitRow.appendChild(splitCheck);
+    var splitText = document.createElement('span');
+    bindText(splitText, 'split_chapters');
+    splitRow.appendChild(splitText);
+    bookSec.appendChild(splitRow);
+
+    var splitSub = document.createElement('div');
+    splitSub.className = 'fb2x-split-sub';
+    var splitSizeLabel = document.createElement('label');
+    var splitSizeText = document.createElement('span');
+    bindText(splitSizeText, 'split_size');
+    splitSizeLabel.appendChild(splitSizeText);
+    var splitSizeSel = document.createElement('select');
+    [['30', 'split_30'], ['100', 'split_100'], ['350', 'split_max']].forEach(function (o) {
+      var opt = document.createElement('option');
+      opt.value = o[0];
+      opt.textContent = L(o[1]);
+      if (o[0] === String(uiState.maxChapterKb || 100)) opt.selected = true;
+      splitSizeSel.appendChild(opt);
+    });
+    if (!splitSizeSel.value) splitSizeSel.value = '100';
+    splitSizeLabel.appendChild(wrapSelect(splitSizeSel));
+    splitSub.appendChild(splitSizeLabel);
+    bookSec.appendChild(splitSub);
+
+    var splitHint = document.createElement('div');
+    splitHint.className = 'fb2x-split-hint';
+    bindText(splitHint, 'split_hint');
+    bookSec.appendChild(splitHint);
+
+    function syncSplitControls() {
+      var off = !splitCheck.checked;
+      splitSizeSel.disabled = off;
+      splitSub.classList.toggle('fb2x-disabled', off);
+    }
+    splitCheck.onchange = syncSplitControls;
+    syncSplitControls();
+
+    optPanel.insertBefore(bookSec, optPanel.firstChild);
+
     // JPEG Quality
     var qSec = makeSection(L('opt_quality'));
     var qSel = document.createElement('select');
     [30, 45, 60, 75, 85, 95].forEach(function (v) {
       var o = document.createElement('option');
       o.value = v; o.textContent = v + '%';
-      if (v === 85) o.selected = true;
+      if (v === uiState.quality) o.selected = true;
       qSel.appendChild(o);
     });
+    if (!qSel.value) qSel.value = '85';
     qSec.appendChild(wrapSelect(qSel));
 
     // Target device
@@ -1148,7 +1365,6 @@
     if (deviceStatus && deviceStatus.version) {
       autoOpt.title = 'CrossPoint ' + deviceStatus.version;
     }
-    autoOpt.selected = true;
     devSel.appendChild(autoOpt);
     // Порядок: сначала C3 (X3/X4), затем остальные по алфавиту
     var DEVICE_ORDER = ['X4', 'X3', 'xteink_x4_pro', 'xteink_x4_classic', 'sticky', 'metalio_eink4',
@@ -1163,6 +1379,8 @@
       e.textContent = DEVICE_PROFILES[k].label + ' (' + DEVICE_PROFILES[k].width + '×' + DEVICE_PROFILES[k].height + ')';
       devSel.appendChild(e);
     });
+    devSel.value = uiState.device || 'auto';
+    if (!devSel.value) devSel.value = 'auto';
     devSec.appendChild(wrapSelect(devSel));
 
     // Rotation direction + Grayscale toggles
@@ -1170,13 +1388,14 @@
     makeRadioGroup(gSec, 'fb2-hand', [
       { value: 'right', label: L('rot_cw') },
       { value: 'left', label: L('rot_ccw') }
-    ], 'right');
+    ], uiState.handedness === 'left' ? 'left' : 'right');
     // Auto-crop Margins — отдельная галочка, как в оригинальном File Manager
     var cSec = makeSection(L('autocrop'));
     var cropLab = document.createElement('label');
     cropLab.className = 'fb2x-check';
     var cropCheck = document.createElement('input');
     cropCheck.type = 'checkbox';
+    cropCheck.checked = !!uiState.autoCrop;
     cropLab.appendChild(cropCheck);
     cropLab.appendChild(document.createTextNode(L('autocrop_on')));
     cSec.appendChild(cropLab);
@@ -1191,9 +1410,10 @@
     [5, 10, 15].forEach(function (v) {
       var e = document.createElement('option');
       e.value = v; e.textContent = v + '%';
-      if (v === 5) e.selected = true;
+      if (v === uiState.overlap) e.selected = true;
       oSel.appendChild(e);
     });
+    if (!oSel.value) oSel.value = '5';
     oSec.appendChild(wrapSelect(oSel));
 
     // Image mode (state 0/1/2/3 as in File Manager image picker)
@@ -1204,7 +1424,7 @@
       { value: 'vsplit', label: L('mode_v') },
       { value: 'rotate', label: L('mode_rotate') },
       { value: 'landscape-rotate', label: L('mode_auto') }
-    ], 'none');
+    ], uiState.imageMode || 'none');
 
     function readOptSettings() {
       var hand = optPanel.querySelector('input[name="fb2-hand"]:checked');
@@ -1220,28 +1440,70 @@
       };
     }
 
-    async function runBatch(tasks, destDir, optimize, nameMode) {
+    function readFeatureOptions() {
+      return {
+        skipExisting: !!skipCheck.checked,
+        splitLargeChapters: !!splitCheck.checked,
+        maxChapterKb: Number(splitSizeSel.value) || 100
+      };
+    }
+
+    function captureStateFromDom() {
+      uiState.dest = (destInput.value.trim() || DEFAULT_DEST);
+      uiState.folder = (folderInput.value.trim() || DEFAULT_DEST);
+      uiState.nameMode = nameSel.value || 'title-author';
+      uiState.optimize = !!optCheck.checked;
+      uiState.optOpen = !!optDetails.open;
+      uiState.skipExisting = !!skipCheck.checked;
+      uiState.splitLargeChapters = !!splitCheck.checked;
+      uiState.maxChapterKb = Number(splitSizeSel.value) || 100;
+      uiState.quality = Number(qSel.value) || 85;
+      uiState.device = devSel.value || 'auto';
+      var handEl = optPanel.querySelector('input[name="fb2-hand"]:checked');
+      uiState.handedness = handEl && handEl.value === 'left' ? 'left' : 'right';
+      uiState.autoCrop = !!cropCheck.checked;
+      uiState.overlap = Number(oSel.value) || 5;
+      var modeEl = optPanel.querySelector('input[name="fb2-imgmode"]:checked');
+      uiState.imageMode = modeEl && modeEl.value ? modeEl.value : 'none';
+    }
+
+    function persistState() {
+      captureStateFromDom();
+      saveUiState(uiState);
+    }
+
+    async function runBatch(tasks, destDir, optimize, nameMode, featureOptions) {
       if (busy || !tasks.length) return;
       setBusy(true);
-      status.style.color = '#2c3e50';
+      status.classList.remove('fb2x-error');
+      var feat = featureOptions || {};
       var names = await fetchDirNames(destDir);
-      var naming = { nameMode: nameMode || 'title-author', reserved: names };
+      var naming = {
+        nameMode: nameMode || 'title-author',
+        reserved: names,
+        skipExisting: feat.skipExisting !== false
+      };
+      var convertOptions = {
+        splitLargeChapters: !!feat.splitLargeChapters,
+        maxChapterKb: Number(feat.maxChapterKb) > 0 ? Number(feat.maxChapterKb) : 100
+      };
       var ok = 0;
+      var skipped = 0;
       var failed = [];
       for (var i = 0; i < tasks.length; i++) {
         var t = tasks[i];
         try {
           setProgress(i / tasks.length, L('batch_line', { i: i + 1, n: tasks.length, name: t.name, stage: L('stage_reading') }));
-          await processTask(t, destDir, optimize, function (frac, stage) {
+          var result = await processTask(t, destDir, optimize, function (frac, stage) {
             setProgress((i + frac) / tasks.length, L('batch_line', { i: i + 1, n: tasks.length, name: t.name, stage: stage }));
-          }, readOptSettings(), naming);
-          ok++;
+          }, readOptSettings(), naming, convertOptions);
+          if (result && result.skipped) skipped++; else ok++;
         } catch (e) {
           failed.push(t.name + ': ' + ((e && e.message) || e));
         }
       }
-      setProgress(1, L('done_summary', { ok: ok, fail: failed.length }) + (failed.length ? '. ' + failed.join('; ') : '.'));
-      if (failed.length) status.style.color = '#c0392b';
+      setProgress(1, L('done_summary', { ok: ok, skipped: skipped, fail: failed.length }) + (failed.length ? '. ' + failed.join('; ') : '.'));
+      if (failed.length) status.classList.add('fb2x-error');
       setBusy(false);
       renderLocalList();
       await renderList();
@@ -1253,7 +1515,7 @@
       var tasks = localFiles.map(function (item) {
         return { name: item.name, read: function () { return item.file.arrayBuffer(); } };
       });
-      runBatch(tasks, dest, optCheck.checked, nameSel.value).then(function () {
+      runBatch(tasks, dest, optCheck.checked, nameSel.value, readFeatureOptions()).then(function () {
         localFiles = [];
         renderLocalList();
       });
@@ -1276,7 +1538,8 @@
     row.className = 'fb2x-row';
     var folderInput = document.createElement('input');
     folderInput.type = 'text';
-    folderInput.value = DEFAULT_DEST;
+    folderInput.value = uiState.folder || DEFAULT_DEST;
+    folderInput.setAttribute('aria-label', L('folder_label'));
     var refreshBtn = makeButton(L('refresh'), function () { renderList(); });
     row.appendChild(folderInput);
     row.appendChild(refreshBtn);
@@ -1292,7 +1555,7 @@
       var tasks = files.map(function (f) {
         return { name: f.name, read: function () { return fetchAsBuffer(f.path); } };
       });
-      runBatch(tasks, folder, optCheck.checked, nameSel.value);
+      runBatch(tasks, folder, optCheck.checked, nameSel.value, readFeatureOptions());
     });
     sec2.appendChild(convertAllBtn);
     card.appendChild(sec2);
@@ -1320,7 +1583,7 @@
         convertAllBtn.disabled = busy || !currentDeviceFiles.length;
         if (!currentDeviceFiles.length) {
           var empty = document.createElement('div');
-          empty.style.color = '#777';
+          empty.className = 'fb2x-muted';
           empty.textContent = L('no_books', { folder: folder });
           deviceList.appendChild(empty);
           return;
@@ -1331,7 +1594,7 @@
           var span = document.createElement('span');
           span.textContent = f.name;
           var btn = makeButton(L('convert'), function () {
-            runBatch([{ name: f.name, read: function () { return fetchAsBuffer(f.path); } }], folder, optCheck.checked, nameSel.value);
+            runBatch([{ name: f.name, read: function () { return fetchAsBuffer(f.path); } }], folder, optCheck.checked, nameSel.value, readFeatureOptions());
           });
           el.appendChild(span);
           el.appendChild(btn);
@@ -1341,6 +1604,13 @@
         setStatus(L('err', { msg: (e && e.message) || e }), true);
       }
     }
+
+    card.addEventListener('change', persistState);
+    card.addEventListener('input', persistState);
+    optDetails.addEventListener('toggle', function () {
+      uiState.optOpen = !!optDetails.open;
+      saveUiState(uiState);
+    });
 
     container.appendChild(card);
     syncOptControls();
