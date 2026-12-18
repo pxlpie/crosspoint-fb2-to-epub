@@ -601,7 +601,7 @@
       '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="' + escapeXml(meta.lang) + '" lang="' + escapeXml(meta.lang) + '">\n' +
       '<head><meta charset="UTF-8"/><title>Cover</title>' +
       '<link rel="stylesheet" type="text/css" href="styles.css"/></head>\n' +
-      '<body class="cover"><section epub:type="cover" class="cover-wrap"><img src="' + escapeXml(imgHref) + '" alt="' + escapeXml(meta.title) + '"/></section></body>\n' +
+      '<body class="cover"><section epub:type="cover" class="cover-wrap"><img style="height:100%" src="' + escapeXml(imgHref) + '" alt="' + escapeXml(meta.title) + '"/></section></body>\n' +
       '</html>';
   }
 

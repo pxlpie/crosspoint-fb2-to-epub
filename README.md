@@ -39,7 +39,8 @@ Main flows:
 3. External automation
    the 'convert' action (args: {path, dest?, optimize?, nameMode?}) is registered via
    api.registerAction and can run from the job queue (POST /api/plugin-jobs
-   + /plugins-run).
+   + /plugins-run). The action result is a short {"ok": true} — a full path
+   does not fit the 192-byte result limit of /api/plugin-jobs.
 ```
 
 ## Package layout
@@ -199,7 +200,7 @@ Plugin Hub: the repository follows the automatic-discovery contract — public
 repo, GitHub topic `crosspoint-plugin`, exactly one direct-child
 `<plugin-id>.crosspoint-plugin/` payload folder whose stem matches
 `manifest.json -> name`, explicit `files`, and a non-draft, non-prerelease
-Release whose tag matches the manifest version (`v0.8.0`). Plugin Hub reads
+Release whose tag matches the manifest version (`v0.8.1`). Plugin Hub reads
 the payload from the Release tag, so publish a new version + Release for every
 runtime change.
 

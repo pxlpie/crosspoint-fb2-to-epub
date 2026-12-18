@@ -89,7 +89,7 @@
       opt_quality: 'Качество JPEG', opt_device: 'Целевое устройство',
       dev_auto: 'Авто (определено)', dev_x4: 'X4 (480×800)', dev_x3: 'X3 (528×792)',
       opt_img: 'Параметры изображений', rot_cw: '↻ по часовой', rot_ccw: '↺ против часовой',
-      grayscale: 'Ч/б (True-grayscale)', autocrop: 'Auto-crop margins',
+      grayscale: 'Ч/б (True-grayscale)', autocrop: 'Обрезка полей',
       autocrop_on: 'Обрезать поля', autocrop_desc: 'Обрезать однотонные поля и вписать изображение в экран',
       opt_overlap: 'Мин. перекрытие',
       opt_mode: 'Режим картинок (разрез / поворот)',
@@ -491,7 +491,7 @@
       n = n.replace(/\.(fb2\.zip|fb2|zip|epub)$/i, '');
       n = n.replace(/[\u0000-\u001f<>:"\/\\|?*]+/g, '').replace(/\s+/g, ' ').trim();
       n = n.replace(/[. ]+$/g, '');
-      if (n.length > 80) n = n.substring(0, 80).trim();
+      if (n.length > 80) n = n.substring(0, 80).replace(/[. ]+$/g, '').trim();
       return n;
     }
     // Как sanitizeMetadataFilenamePart / buildMetadataFilename из
@@ -511,6 +511,7 @@
       author = sanitizeMetaPart(author);
       if (!title) return '';
       var base = author ? title + ' - ' + author : title;
+      base = base.replace(/\.epub$/i, '').trim();
       if (base.length > 180) {
         base = base.substring(0, 180).replace(/\s+\S*$/g, '').trim() || base.substring(0, 180).trim();
       }
@@ -635,6 +636,37 @@
       return false;
     }
 
+    // Горизонтальная симметрия, как в FilesPage isSeparatorImage /
+    // checkHorizontalSymmetry (малый канвас, сравнение половин, порог 0.85).
+    function checkHorizontalSymmetry(img, width, height, threshold) {
+      return new Promise(function (resolve) {
+        try {
+          var scale = Math.min(1, 100 / width);
+          var w = Math.max(2, Math.floor(width * scale));
+          var h = Math.max(1, Math.floor(height * scale));
+          var canvas = document.createElement('canvas');
+          canvas.width = w; canvas.height = h;
+          var ctx = canvas.getContext && canvas.getContext('2d');
+          if (!ctx) { resolve(false); return; }
+          ctx.drawImage(img, 0, 0, w, h);
+          var data = ctx.getImageData(0, 0, w, h).data;
+          var halfW = Math.floor(w / 2);
+          var matching = 0, total = 0;
+          for (var y = 0; y < h; y++) {
+            for (var x = 0; x < halfW; x++) {
+              var li = (y * w + x) * 4;
+              var ri = (y * w + (w - 1 - x)) * 4;
+              if (Math.abs(data[li] - data[ri]) < 30 &&
+                  Math.abs(data[li + 1] - data[ri + 1]) < 30 &&
+                  Math.abs(data[li + 2] - data[ri + 2]) < 30) matching++;
+              total++;
+            }
+          }
+          resolve(total > 0 && matching / total >= threshold);
+        } catch (e) { resolve(false); }
+      });
+    }
+
     // Совместимость с правилами applyStateToAll из FilesPage:
     //   canHSplit — landscape && width >= MAX_HEIGHT && !fitsScreen
     //   canVSplit — height >= MAX_HEIGHT && !fitsScreen
@@ -658,6 +690,7 @@
     async function computeSmartImageStates(blob, mode) {
       var states = {};
       var covers = new Set();
+      var separators = new Set();
       try {
         var zip = await window.JSZip.loadAsync(blob);
         covers = await detectCoverPaths(zip);
@@ -676,24 +709,35 @@
               resolve();
             }
             img.onload = function () {
+              if (done) return;
               var w = img.width, h = img.height;
+              var isSep = isSeparatorLike(rel, w, h);
+              if (isSep) separators.add(rel);
               var locked = covers.has(rel) ||
                 /(^|\/)(cover|thumbnail|thumb|icon)[^\/]*\.(jpe?g|png|gif|webp|bmp)$/i.test(rel) ||
                 (w < 200 && h < 200) ||
-                isSeparatorLike(rel, w, h);
+                isSep;
               states[rel] = locked ? 0 : pickImageState(mode, w, h, window.MAX_WIDTH, window.MAX_HEIGHT);
+              if (!locked && (w < 150 || h < 150)) {
+                checkHorizontalSymmetry(img, w, h, 0.85).then(function (sym) {
+                  if (done) return;
+                  if (sym) { states[rel] = 0; separators.add(rel); }
+                  finish();
+                });
+                return;
+              }
               finish();
             };
-            img.onerror = function () { states[rel] = 0; finish(); };
-            setTimeout(function () { states[rel] = 0; finish(); }, 3000);
+            img.onerror = function () { if (done) return; states[rel] = 0; finish(); };
+            setTimeout(function () { if (done) return; states[rel] = 0; finish(); }, 3000);
             zip.file(rel).async('uint8array').then(function (u8) {
               url = URL.createObjectURL(new Blob([u8]));
               img.src = url;
-            }).catch(function () { states[rel] = 0; finish(); });
+            }).catch(function () { if (done) return; states[rel] = 0; finish(); });
           });
         }));
       } catch (e) { /* пустая карта — все Normal */ }
-      return { states: states, covers: covers };
+      return { states: states, covers: covers, separators: separators };
     }
 
     // Один файл: чтение → (распаковка) → FB2→EPUB → (оптимизация) → запись.
@@ -715,7 +759,9 @@
           if (set.imageMode && set.imageMode !== 'none') {
             var imgInfo = await computeSmartImageStates(outBlob, set.imageMode);
             set.map = imgInfo.states;
-            set._covers = imgInfo.covers;
+            // Как File Manager: от auto-crop защищаем и обложки, и разделители.
+            set._covers = new Set(imgInfo.covers);
+            if (imgInfo.separators) imgInfo.separators.forEach(function (p) { set._covers.add(p); });
           }
           outBlob = await optimizeEpub(res.blob, res.filename, set, function (pct) {
             report(0.48 + 0.36 * Math.max(0, Math.min(100, pct)) / 100, L('stage_optimizing_pct', { pct: Math.round(pct) }));
@@ -756,11 +802,21 @@
         ? args.nameMode
         : ((args.keepName === true || args.keepName === 1) ? 'source' : 'title-author');
       var names = await fetchDirNames(destDir);
+      // URL-декодирование имени (в args.path путь может быть %-закодирован).
+      var srcName = String(args.path);
+      var srcBase;
+      try {
+        srcBase = decodeURIComponent(srcName).split('/').pop();
+      } catch (e) {
+        srcBase = srcName.split('/').pop();
+      }
       var res = await processTask({
-        name: String(args.path).split('/').pop(),
+        name: srcBase,
         read: function () { return fetchAsBuffer(String(args.path)); }
       }, destDir, optimize, function () {}, defaultOptSettings(), { nameMode: nameMode, reserved: names });
-      return { dest: res.dest };
+      // Результат не должен превышать лимит 192 байт на поле `result` в
+      // /api/plugin-jobs (char[192]), поэтому путь/файл не возвращаем.
+      return { ok: true };
     });
 
     // Адаптивные стили плагина: не даём grid-элементу #plugin-container
