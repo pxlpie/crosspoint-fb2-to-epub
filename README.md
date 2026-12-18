@@ -83,9 +83,10 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
    - `toc.ncx` (EPUB 2) + `nav.xhtml` (EPUB 3); **id sanitization and
      remapping** (`buildIdMap`: valid XML ids, duplicates made unique) and
      cross-chapter footnote relinking (`chapter-N.xhtml#id`);
-   - **footnote semantics**: note links get `class="note-link"` and
-     `epub:type="noteref"`; the notes block gets `id="notes"`, and note
-     sections get `note-section` styling;
+   - **footnote semantics**: note links get `class="note-link"`,
+     `epub:type="noteref"` and `id="ref_<id>"`; the notes block gets
+     `id="notes"`, and note sections get `note-section` styling plus a
+     `↩` backlink (`<p class="note-backlink">`) to the source link (calibre-style);
    - **real-world FB2 robustness**: XML entity cleanup (`&nbsp;`, `&mdash;`… and
      stray `&`) before parsing; encoding chain: declared → strict UTF-8 →
      windows-1251 → ibm866 → koi8-r;

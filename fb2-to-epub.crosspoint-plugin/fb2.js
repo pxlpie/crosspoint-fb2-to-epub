@@ -236,7 +236,21 @@
     this.idMap = idMap || new Map();
     this.noteIds = noteIds || new Set();
     this.inNotes = false;
+    this.noteRefs = new Map();   // mapped id примечания -> id ссылки-источника
+    this.refIdsUsed = new Set();
   }
+
+  // Уникальный id для ссылки-источника примечания (для обратного перехода).
+  Serializer.prototype.makeRefId = function (targetId) {
+    var base = 'ref_' + targetId;
+    var cand = base, n = 1;
+    while (this.refIdsUsed.has(cand) ||
+           (this.idMap && this.idMap.byOriginal && this.idMap.byOriginal.has(cand))) {
+      cand = base + '_' + (n++);
+    }
+    this.refIdsUsed.add(cand);
+    return cand;
+  };
 
   Serializer.prototype.mapId = function (id) {
     if (!id) return id;
@@ -270,15 +284,17 @@
         var href = rawHref;
         var cls = '';
         var epubType = '';
+        var noteTarget = null;
         if (rawHref) {
           if (rawHref.charAt(0) === '#') {
             var targetId = rawHref.slice(1);
             try { targetId = decodeURIComponent(targetId); } catch (e) { /* keep */ }
-            href = '#' + this.mapId(targetId);
+            var mappedTarget = this.mapId(targetId);
+            href = '#' + mappedTarget;
             cls = 'internal-link';
             var isNote = this.noteIds.has(targetId) ||
               String(attr(node, 'type') || '').toLowerCase().indexOf('note') >= 0;
-            if (isNote) { cls += ' note-link'; epubType = ' epub:type="noteref"'; }
+            if (isNote) { cls += ' note-link'; epubType = ' epub:type="noteref"'; noteTarget = mappedTarget; }
           } else if (rawHref.indexOf(':') < 0) {
             href = '#' + this.mapId(rawHref);
             cls = 'internal-link';
@@ -286,6 +302,11 @@
         }
         var id = attr(node, 'id');
         var iattr = id ? ' id="' + escapeXml(this.nodeId(node, id)) + '"' : '';
+        if (!id && noteTarget && !this.inNotes) {
+          var refId = this.makeRefId(noteTarget);
+          iattr = ' id="' + escapeXml(refId) + '"';
+          if (!this.noteRefs.has(noteTarget)) this.noteRefs.set(noteTarget, refId);
+        }
         return '<a' + iattr + (href ? ' href="' + escapeXml(href) + '"' : '') +
           (cls ? ' class="' + cls + '"' : '') + epubType + '>' +
           (children || escapeXml(deepText(node))) + '</a>';
@@ -378,7 +399,8 @@
         }
         var cls2 = this.inNotes ? 'fb2-section note-section' : 'fb2-section';
         if (id || this.inNotes) {
-          return '<div class="' + cls2 + '"' + (id ? ' id="' + escapeXml(id) + '"' : '') + '>' + inner2 + '</div>';
+          return '<div class="' + cls2 + '"' + (id ? ' id="' + escapeXml(id) + '"' : '') + '>' +
+            this.backlink(id) + inner2 + '</div>';
         }
         return inner2;
       }
@@ -388,6 +410,24 @@
         return '<p' + iattr + '>' + escapeXml(txt) + '</p>';
       }
     }
+  };
+
+  // Обратная ссылка из примечания на место, откуда на него сослались
+  // (как в calibre: <p class="note-backlink"><a href="#ref_...">↩</a></p>).
+  // Плейсхолдер заменяется после сборки всех глав, когда известны id ссылок;
+  // если на примечание никто не ссылался — плейсхолдер удаляется.
+  Serializer.prototype.backlink = function (noteId) {
+    if (!this.inNotes || !noteId) return '';
+    return '\u0000NOTE_BACK:' + noteId + '\u0000';
+  };
+
+  Serializer.prototype.replaceBacklinks = function (html) {
+    var refs = this.noteRefs;
+    return String(html).replace(/\u0000NOTE_BACK:([^\u0000]+)\u0000/g, function (all, noteId) {
+      var refId = refs.get(noteId);
+      if (!refId) return '';
+      return '<p class="note-backlink"><a href="#' + escapeXml(refId) + '">↩</a></p>';
+    });
   };
 
   // Сериализация секции в главу (без заголовка верхнего уровня внутри —
@@ -404,7 +444,8 @@
       if (sid) sid = this.nodeId(section, sid);
       var cls = this.inNotes ? 'fb2-section note-section' : 'fb2-section';
       if (sid || this.inNotes) {
-        return '<div class="' + cls + '"' + (sid ? ' id="' + escapeXml(sid) + '"' : '') + '>' + out + '</div>';
+        return '<div class="' + cls + '"' + (sid ? ' id="' + escapeXml(sid) + '"' : '') + '>' +
+          this.backlink(sid) + out + '</div>';
       }
     }
     return out;
@@ -448,6 +489,8 @@
       '.note-link { vertical-align: super; font-size: .8em; }',
       '.note-section { font-size: .9em; margin-top: 1.2em; }',
       '.note-section p { text-indent: 0; }',
+      '.note-backlink { margin: 0; text-align: right; text-indent: 0; }',
+      '.note-backlink a { text-decoration: none; }',
       '.notes { page-break-before: always; }'
     ].join('\n');
     // <stylesheet type="text/css"> из description — именованные стили FB2
@@ -523,6 +566,12 @@
         chapters.unshift({ title: annTitle, html: annHtml, annotation: true });
       }
     }
+
+    // Обратные ссылки из примечаний — после того как собраны все главы и
+    // зарегистрированы id ссылок-источников (включая аннотацию).
+    chapters.forEach(function (ch) {
+      if (ch.html && ch.html.indexOf('\u0000NOTE_BACK:') >= 0) ch.html = serializer.replaceBacklinks(ch.html);
+    });
 
     // --- Кросс-главные якоря: href="#id" → "chapter-N.xhtml#id" ----------
     var idToFile = {};
