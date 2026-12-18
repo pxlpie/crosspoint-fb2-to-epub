@@ -240,7 +240,7 @@ Plugin Hub: репозиторий соответствует контракту
 публичный репозиторий, GitHub-тема `crosspoint-plugin`, ровно одна
 дочерняя папка `<plugin-id>.crosspoint-plugin/` в корне, чьё имя совпадает с
 `manifest.json -> name`, явный `files` и не-draft/non-prerelease Release с
-тегом, совпадающим с версией манифеста (`v0.9.0`). Plugin Hub читает пакет из
+тегом, совпадающим с версией манифеста (`v0.9.1`). Plugin Hub читает пакет из
 тега Release, поэтому на каждое изменение runtime-файлов нужна новая версия
 и новый Release.
 
