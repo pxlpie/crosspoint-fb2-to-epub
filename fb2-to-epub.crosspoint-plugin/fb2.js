@@ -756,11 +756,23 @@
     return unescape(encodeURIComponent(s)).length;
   }
 
+  function isAtomicBlockHtml(parts) {
+    var tag = parts.tag.toLowerCase();
+    if (tag === 'p' || tag === 'table' || tag === 'h1' || tag === 'h2' ||
+        tag === 'h3' || tag === 'h4' || tag === 'h5' || tag === 'h6' ||
+        tag === 'blockquote' || tag === 'pre') return true;
+    // Стихотворный блок (.poem) и его строфы не рвём между частями.
+    if (tag === 'div' && /class\s*=\s*["'][^"']*\bpoem\b/.test(parts.openTag)) return true;
+    if (tag === 'div' && /class\s*=\s*["'][^"']*\bstanza\b/.test(parts.openTag)) return true;
+    return false;
+  }
+
   function splitHtmlNode(node, maxBytes) {
     if (typeof node !== 'string' || utf8ByteLength(node) <= maxBytes) return [node];
     if (node.charAt(0) !== '<') return [node];
     var parts = openCloseHtmlNode(node);
     if (!parts || isVoidHtmlTag(parts.tag.toLowerCase())) return [node];
+    if (isAtomicBlockHtml(parts)) return [node];
     var overhead = utf8ByteLength(parts.openTag) + utf8ByteLength(parts.closeTag);
     var innerLimit = maxBytes - overhead;
     if (innerLimit <= 0) return [node];
@@ -871,7 +883,7 @@
     var idMap = buildIdMap(doc);
     var noteIds = collectNoteIds(doc);
     var serializer = new Serializer(binaries, idMap, noteIds);
-    serializer.tocEnabled = splitEnabled;
+    serializer.tocEnabled = false;
     var chapters = [];
     var bodies = byTag(doc, 'body');
     var mainBodies = bodies.filter(function (b) { return !isNoteBodyName(attr(b, 'name')); });
@@ -895,7 +907,9 @@
     function renderChapterHtml(node, collectToc) {
       serializer.tocEntries = [];
       serializer.sectionNesting = 0;
-      serializer.tocEnabled = !!(splitEnabled && collectToc);
+      // Вложенное оглавление собираем всегда для основных глав и подглав,
+      // независимо от дробления на файлы.
+      serializer.tocEnabled = !!collectToc;
       var html = serializer.sectionBody(node);
       var entries = serializer.tocEntries || [];
       serializer.tocEnabled = false;
@@ -965,7 +979,9 @@
       if (ch.html && ch.html.indexOf('\u0000NOTE_BACK:') >= 0) ch.html = serializer.replaceBacklinks(ch.html);
     });
 
-    // Разбиение крупных глав на части (опция; по умолчанию выкл).
+    // Дробление больших глав на части (опция; по умолчанию выкл).
+    // Оно не связано с оглавлением: TOC строится по исходным главам/
+    // подглавам, а части остаются только в spine и не добавляют TOC-пунктов.
     var fileEntries = [];
     chapters.forEach(function (ch, ci) {
       var htmls = splitEnabled ? splitHtmlBlocks(ch.html, maxChapterBytes) : [ch.html];

@@ -89,13 +89,21 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
      `comments` and `footnotes` each become a separate notes chapter (with
      `id="notes"`), note sections get `note-section` styling plus a
      `↩` backlink (`<p class="note-backlink">`) to the source link (calibre-style);
-   - **book structure options** (in Optimization settings → Book):
-     `Don't convert again if the file already exists` (default on; checks the target name via
-     FB2 metadata before converting/uploading), and optional
-     `Split very large chapters (for slow books)` (default off; splits chapters at
-     block boundaries into 30 / 100 / 350 KB parts, one TOC entry per chapter,
-     nested FB2 sections as sub-entries; note that in CrossPoint each part and
-     TOC anchor starts a new page);
+   - **table of contents and chapter splitting**:
+     all chapters and nested `<section>` subsections of any depth always go
+     into `nav.xhtml`/`toc.ncx` with their hierarchy and `#id` anchors
+     (missing ids are generated; a subsection without `<title>` gets no TOC
+     entry, notes/comments stay out of the TOC);
+     the single optional setting in "When converting" —
+     `Split large leaf chapters (for slow books)` (default off) — is
+     independent of the TOC: it splits large chapters at block boundaries into
+     30 / 100 / 350 KB parts (paragraphs, poems, tables and images are never
+     broken), each part is a separate `chapter-N.xhtml` spine item, and parts
+     add no TOC entries; nested TOC anchors point to the part containing their
+     `id`, cross-part links and footnote backlinks are remapped (note that in
+     CrossPoint every TOC anchor starts a new page);
+     `Don't convert again if the file already exists` (default on) checks the
+     target name via FB2 metadata before converting/uploading;
    - **faithful FB2 blocks**: `<empty-line/>` → empty paragraph
      (`&#160;`, not `<hr/>`), `<date>` → right-aligned italic paragraph
      (`.date`), recursive rendering of nested blocks in
@@ -223,7 +231,8 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
     default; pass `skipExisting: false` to create a suffixed copy). The job
     action accepts `nameMode` (`title-author` | `title` | `source`;
     `keepName: true` is treated as `source`), `splitLargeChapters` (default
-    off), `maxChapterKb` (default 100; UI options 30/100/350) and the same
+    off; don't add a TOC toggle — the nested TOC is always full), `maxChapterKb`
+    (default 100; UI options 30/100/350) and the same
     optimizer options as the UI: `quality` (1–100), `device`, `autoCrop`,
     `overlap` (0–50), `handedness` (`left` | `right`), `imageMode` (`none` |
     `hsplit` | `vsplit` | `rotate` | `landscape-rotate`). The action result is
@@ -244,9 +253,10 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
 - Footnotes work where the FB2 has correct `id` anchors; notes bodies
   `notes`, `comments` and `footnotes` are supported. Complex styles and
   attachments are handled on an as-needed basis.
-- With "Split very large chapters (for slow books)" enabled, every split part is a
-  separate spine item and every TOC anchor is treated as a chapter boundary by
-  CrossPoint, so both can start a new page.
+- Every TOC anchor (including nested subsections) is treated as a chapter
+  boundary by CrossPoint and starts a new page, even without splitting.
+- With "Split large leaf chapters (for slow books)" enabled, every split part is
+  a separate spine item and also starts a new page.
 
 ## Installation
 
@@ -260,7 +270,7 @@ Plugin Hub: the repository follows the automatic-discovery contract — public
 repo, GitHub topic `crosspoint-plugin`, exactly one direct-child
 `<plugin-id>.crosspoint-plugin/` payload folder whose stem matches
 `manifest.json -> name`, explicit `files`, and a non-draft, non-prerelease
-Release whose tag matches the manifest version (`v0.9.4`). Plugin Hub reads
+Release whose tag matches the manifest version (`v0.9.5`). Plugin Hub reads
 the payload from the Release tag, so publish a new version + Release for every
 runtime change.
 
@@ -277,11 +287,13 @@ node --check fb2-to-epub.crosspoint-plugin/plugin.js
 node --check fb2-to-epub.crosspoint-plugin/fb2.js
 ```
 
-`npm test` (or `node tests/run-all.mjs`) runs 15 Node test files (deps:
+`npm test` (or `node tests/run-all.mjs`) runs 17 Node test files (deps:
 `jszip`, `@xmldom/xmldom`, `iconv-lite`): annotation, styles, `cover.xhtml`,
 spine/guide, footnotes (notes/comments/footnotes), images, tables, poems,
-epigraph/cite nesting, `empty-line`, optional chapter splitting and nested
-TOC, skip-existing metadata check, optimizer fallback, state/localStorage,
-P2 edge cases, job API, manifest `files` check, and the heavy-book test
-(`andzhej_sapkovskij-bashnya_lastochki-61f1af9139c99.fb2.zip`, skipped when
-absent). GitHub Actions run syntax checks and the suite on push/PR.
+epigraph/cite nesting, `empty-line`, full nested TOC without splitting, optional
+leaf-block chapter splitting independent of the TOC, skip-existing metadata
+check, optimizer fallback, state/localStorage, P2 edge cases, job API,
+manifest `files` check, the review regression suite, the heavy-book test
+(`andzhej_sapkovskij-bashnya_lastochki-61f1af9139c99.fb2.zip`) and the
+optional LOTR test; both books are skipped when absent. GitHub Actions run
+syntax checks and the suite on push/PR.

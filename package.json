@@ -1,6 +1,6 @@
 {
   "name": "crosspoint-fb2-to-epub",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "private": true,
   "type": "module",
   "description": "FB2 to EPUB plugin for CrossPoint Reader — tests and checks",

@@ -32,7 +32,11 @@ let notesText=''; for(const n of chaps){ const t=await zip.file(n).async('string
 ok(/href="chapter-\d+\.xhtml#ref_c1"/.test(notesText),'comments backlink remapped to ref_c1');
 ok(/href="chapter-\d+\.xhtml#ref_f1"/.test(notesText),'footnotes backlink remapped to ref_f1');
 ok(/Комментарии/.test(await zip.file('OEBPS/nav.xhtml').async('string')) && /Сноски/.test(await zip.file('OEBPS/nav.xhtml').async('string')),'TOC includes comments and footnotes chapters');
-ok(!/Подглава 1/.test(await zip.file('OEBPS/nav.xhtml').async('string')),'default TOC has no nested subsections');
+let defaultNav=await zip.file('OEBPS/nav.xhtml').async('string');
+let defaultNavLinks=[...defaultNav.matchAll(/<a href="([^"]+)"/g)].map(m=>m[1]);
+ok(/Подглава 1/.test(defaultNav) && /Подглава без id/.test(defaultNav),'default TOC includes nested subsections (always)');
+ok(/#sub1/.test(defaultNav) && /#fb2-toc-sec-1/.test(defaultNav),'default TOC anchors nested sections (existing id + auto id)');
+ok(/<div class="fb2-section" id="sub1">/.test(main) && /<div class="fb2-section" id="fb2-toc-sec-1">/.test(main),'default chapters have fb2-section wrappers and auto ids without split');
 
 // split option tiny limit
 const res2=await sb.FB2.convert(buf,{splitLargeChapters:true,maxChapterKb:1});
@@ -44,6 +48,10 @@ ok(chaps.length>4,'split option creates more chapter files: '+chaps.length);
 const nav=await zip.file('OEBPS/nav.xhtml').async('string');
 ok(/Подглава 1/.test(nav) && /Подглава без id/.test(nav),'nested TOC includes subsections');
 ok(/<ol>\s*<li><a href="chapter-\d+\.xhtml">Глава 1<\/a>\s*<ol>/.test(nav),'nav has nested ol');
+const splitNavLinks=[...nav.matchAll(/<a href="([^"]+)"/g)].map(m=>m[1]);
+ok(splitNavLinks.length===defaultNavLinks.length,'splitting does not change TOC size ('+defaultNavLinks.length+' -> '+splitNavLinks.length+')');
+let splitMainAll=''; for(const n of chaps){ splitMainAll += await zip.file(n).async('string'); }
+ok((splitMainAll.match(/Подглава 1/g)||[]).length>=1 && (splitMainAll.match(/<h1>Глава 1<\/h1>/g)||[]).length===1,'chapter and subchapter headings are kept once after split');
 const ncx=await zip.file('OEBPS/toc.ncx').async('string');
 ok(/<navPoint[^>]*>[\s\S]*<content src="chapter-\d+\.xhtml"[^>]*\/>[\s\S]*<navPoint/.test(ncx),'ncx nested navPoints');
 ok(/#sub1/.test(nav) && /#sub1/.test(ncx),'nested TOC anchors to sub1');
