@@ -1,0 +1,30 @@
+import fs from 'fs'; import vm from 'vm';
+import { fileURLToPath } from 'url';
+const base = fileURLToPath(new URL('../fb2-to-epub.crosspoint-plugin/', import.meta.url)).replace(/\/$/, '');
+const src=fs.readFileSync(base+'/plugin.js','utf8');
+function extract(name){ const i=src.indexOf('function '+name+'('); if(i<0)throw Error(name); let j=src.indexOf('{',i),d=0,k=j; for(;k<src.length;k++){ if(src[k]==='{')d++; else if(src[k]==='}'){d--; if(d===0)break;} } return src.slice(i,k+1); }
+const store={};
+const ctx={window:{localStorage:{getItem:k=>store[k]===undefined?null:store[k],setItem:(k,v)=>{store[k]=String(v);},removeItem:k=>{delete store[k];}}}, DEFAULT_DEST:'/books', JSON, Object, Number, String};
+vm.createContext(ctx);
+vm.runInContext("var LANG_KEY='crosspoint.fb2toepub.lang', STATE_KEY='crosspoint.fb2toepub.settings', REMEMBER_KEY='crosspoint.fb2toepub.remember';\n"+extract('defaultUiState')+'\n'+extract('loadUiState')+'\n'+extract('saveUiState'), ctx);
+let pass=0,fail=0; const ok=(c,m)=>{ if(c){pass++;console.log('PASS',m);}else{fail++;console.log('FAIL',m);} };
+let st=ctx.loadUiState();
+ok(st.remember===true && st.optimize===true && st.skipExisting===true && st.splitLargeChapters===false && st.maxChapterKb===100 && st.nameMode==='title-author','defaults ok');
+st={...st,remember:true,dest:'/Books',folder:'/Other',nameMode:'title',optimize:false,optOpen:true,skipExisting:false,splitLargeChapters:true,maxChapterKb:30,quality:95,device:'X4',handedness:'left',autoCrop:true,overlap:15,imageMode:'hsplit'};
+ctx.saveUiState(st);
+const loaded=ctx.loadUiState();
+ok(loaded.dest==='/Books' && loaded.folder==='/Other' && loaded.nameMode==='title' && loaded.optimize===false && loaded.optOpen===true && loaded.skipExisting===false && loaded.splitLargeChapters===true && loaded.maxChapterKb===30 && loaded.quality===95 && loaded.device==='X4' && loaded.handedness==='left' && loaded.autoCrop===true && loaded.overlap===15 && loaded.imageMode==='hsplit','settings roundtrip');
+store['crosspoint.fb2toepub.settings']=JSON.stringify({nameMode:'bad',maxChapterKb:999,quality:12,overlap:7,imageMode:'wat',handedness:'up',dest:'',folder:''});
+const n=ctx.loadUiState();
+ok(n.nameMode==='title-author' && n.maxChapterKb===100 && n.quality===85 && n.overlap===5 && n.imageMode==='none' && n.handedness==='right' && n.dest==='/books' && n.folder==='/books','invalid values normalized');
+store['crosspoint.fb2toepub.settings']='{bad json';
+ok(ctx.loadUiState().maxChapterKb===100,'broken JSON falls back to defaults');
+// remember off clears keys
+ctx.saveUiState({...st, remember:false});
+ok(!store['crosspoint.fb2toepub.settings'] && store['crosspoint.fb2toepub.remember']==='0' && !store['crosspoint.fb2toepub.lang'],'remember off clears saved settings and language');
+let off=ctx.loadUiState();
+ok(off.remember===false && off.dest==='/books' && off.maxChapterKb===100,'remember off loads defaults');
+ctx.saveUiState({...st, remember:true});
+let on=ctx.loadUiState();
+ok(on.remember===true && on.dest==='/Books','remember on saves again');
+console.log(`\nRESULT: ${pass} passed, ${fail} failed`); process.exit(fail?1:0);

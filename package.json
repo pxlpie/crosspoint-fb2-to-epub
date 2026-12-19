@@ -1,0 +1,17 @@
+{
+  "name": "crosspoint-fb2-to-epub",
+  "version": "0.9.2",
+  "private": true,
+  "type": "module",
+  "description": "FB2 to EPUB plugin for CrossPoint Reader — tests and checks",
+  "scripts": {
+    "test": "node tests/run-all.mjs",
+    "test:heavy": "node tests/test-heavy-book.mjs && node tests/test-heavy-plugin.mjs",
+    "check": "node --check fb2-to-epub.crosspoint-plugin/plugin.js && node --check fb2-to-epub.crosspoint-plugin/fb2.js"
+  },
+  "devDependencies": {
+    "@xmldom/xmldom": "^0.8.10",
+    "iconv-lite": "^0.6.3",
+    "jszip": "^3.10.1"
+  }
+}

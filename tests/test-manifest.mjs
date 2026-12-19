@@ -1,0 +1,13 @@
+import fs from 'fs'; import path from 'path';
+import { fileURLToPath } from 'url';
+const repo = fileURLToPath(new URL('../', import.meta.url));
+const pkgDir = path.join(repo, 'fb2-to-epub.crosspoint-plugin');
+const m = JSON.parse(fs.readFileSync(path.join(pkgDir, 'manifest.json'), 'utf8'));
+let pass=0,fail=0; const ok=(c,msg)=>{ if(c){pass++;console.log('PASS',msg);}else{fail++;console.log('FAIL',msg);} };
+ok(m.name==='fb2-to-epub','manifest name');
+ok(/^\d+\.\d+\.\d+$/.test(m.version),'semver version: '+m.version);
+ok(Array.isArray(m.files) && m.files.includes('manifest.json') && m.files.includes('plugin.js') && m.files.includes('fb2.js') && m.files.includes('README.md'),'manifest.files lists all runtime files');
+for (const f of m.files) ok(fs.existsSync(path.join(pkgDir, f)),'payload file exists: '+f);
+const pub = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8'));
+console.log('manifest version', m.version, 'package version', pub.version);
+console.log(`\nRESULT: ${pass} passed, ${fail} failed`); process.exit(fail?1:0);

@@ -55,18 +55,63 @@
     return new TextDecoder('utf-8').decode(bytes);
   }
 
-  // Именованные сущности, которых нет в XML (встречаются в реальных FB2).
+  // Именованные HTML-сущности, которых нет в XML (встречаются в реальных FB2).
+  // Неизвестные именованные сущности экранируются как текст, чтобы XML-парсер
+  // не падал на всей книге из-за одной опечатки.
+  var XML_ENTITY_MAP = {
+    nbsp: 160, iexcl: 161, cent: 162, pound: 163, curren: 164, yen: 165,
+    brvbar: 166, sect: 167, uml: 168, copy: 169, ordf: 170, laquo: 171,
+    not: 172, shy: 173, reg: 174, macr: 175, deg: 176, plusmn: 177,
+    sup2: 178, sup3: 179, acute: 180, micro: 181, para: 182, middot: 183,
+    cedil: 184, sup1: 185, ordm: 186, raquo: 187, frac14: 188,
+    frac12: 189, frac34: 190, iquest: 191, Agrave: 192, Aacute: 193,
+    Acirc: 194, Atilde: 195, Auml: 196, Aring: 197, AElig: 198, Ccedil: 199,
+    Egrave: 200, Eacute: 201, Ecirc: 202, Euml: 203, Igrave: 204,
+    Iacute: 205, Icirc: 206, Iuml: 207, ETH: 208, Ntilde: 209, Ograve: 210,
+    Oacute: 211, Ocirc: 212, Otilde: 213, Ouml: 214, times: 215,
+    Oslash: 216, Ugrave: 217, Uacute: 218, Ucirc: 219, Uuml: 220,
+    Yacute: 221, THORN: 222, szlig: 223, agrave: 224, aacute: 225,
+    acirc: 226, atilde: 227, auml: 228, aring: 229, aelig: 230,
+    ccedil: 231, egrave: 232, eacute: 233, ecirc: 234, euml: 235,
+    igrave: 236, iacute: 237, icirc: 238, iuml: 239, eth: 240,
+    ntilde: 241, ograve: 242, oacute: 243, ocirc: 244, otilde: 245,
+    ouml: 246, divide: 247, oslash: 248, ugrave: 249, uacute: 250,
+    ucirc: 251, uuml: 252, yacute: 253, thorn: 254, yuml: 255,
+    OElig: 338, oelig: 339, Scaron: 352, scaron: 353, Yuml: 376,
+    fnof: 402, circ: 710, tilde: 732, Alpha: 913, Beta: 914, Gamma: 915,
+    Delta: 916, Epsilon: 917, Zeta: 918, Eta: 919, Theta: 920, Iota: 921,
+    Kappa: 922, Lambda: 923, Mu: 924, Nu: 925, Xi: 926, Omicron: 927,
+    Pi: 928, Rho: 929, Sigma: 931, Tau: 932, Upsilon: 933, Phi: 934,
+    Chi: 935, Psi: 936, Omega: 937, alpha: 945, beta: 946, gamma: 947,
+    delta: 948, epsilon: 949, zeta: 950, eta: 951, theta: 952, iota: 953,
+    kappa: 954, lambda: 955, mu: 956, nu: 957, xi: 958, omicron: 959,
+    pi: 960, rho: 961, sigmaf: 962, sigma: 963, tau: 964, upsilon: 965,
+    phi: 966, chi: 967, psi: 968, omega: 969, thetasym: 977, upsih: 978,
+    piv: 982, ensp: 8194, emsp: 8195, thinsp: 8201, zwnj: 8204, zwj: 8205,
+    lrm: 8206, rlm: 8207, ndash: 8211, mdash: 8212, lsquo: 8216,
+    rsquo: 8217, sbquo: 8218, ldquo: 8220, rdquo: 8221, bdquo: 8222,
+    dagger: 8224, Dagger: 8225, bull: 8226, hellip: 8230, permil: 8240,
+    prime: 8242, Prime: 8243, lsaquo: 8249, rsaquo: 8250, oline: 8254,
+    frasl: 8260, euro: 8364, image: 8465, weierp: 8472, real: 8476,
+    trade: 8482, alefsym: 8501, larr: 8592, uarr: 8593, rarr: 8594,
+    darr: 8595, harr: 8596, crarr: 8629, lArr: 8656, uArr: 8657,
+    rArr: 8658, dArr: 8659, hArr: 8660, forall: 8704, part: 8706,
+    exist: 8707, empty: 8709, nabla: 8711, isin: 8712, notin: 8713,
+    ni: 8715, prod: 8719, sum: 8721, minus: 8722, lowast: 8727,
+    radic: 8730, prop: 8733, infin: 8734, ang: 8736, and: 8743, or: 8744,
+    cap: 8745, cup: 8746, int: 8747, there4: 8756, sim: 8764,
+    cong: 8773, asymp: 8776, ne: 8800, equiv: 8801, le: 8804, ge: 8805,
+    sub: 8834, sup: 8835, nsub: 8836, sube: 8838, supe: 8839,
+    oplus: 8853, otimes: 8855, perp: 8869, sdot: 8901, lceil: 8968,
+    rceil: 8969, lfloor: 8970, rfloor: 8971, lang: 9001, rang: 9002,
+    loz: 9674, spades: 9824, clubs: 9827, hearts: 9829, diams: 9830
+  };
   function fixCommonXmlEntities(text) {
-    return String(text)
-      .replace(/&nbsp;/g, '&#160;')
-      .replace(/&mdash;/g, '&#8212;')
-      .replace(/&hellip;/g, '&#8230;')
-      .replace(/&laquo;/g, '&#171;')
-      .replace(/&raquo;/g, '&#187;')
-      .replace(/&ndash;/g, '&#8211;')
-      .replace(/&copy;/g, '&#169;')
-      .replace(/&reg;/g, '&#174;')
-      .replace(/&trade;/g, '&#8482;');
+    return String(text).replace(/&([A-Za-z][A-Za-z0-9]+);/g, function (all, name) {
+      if (name === 'amp' || name === 'lt' || name === 'gt' || name === 'quot' || name === 'apos') return all;
+      if (XML_ENTITY_MAP[name] !== undefined) return '&#' + XML_ENTITY_MAP[name] + ';';
+      return '&amp;' + name + ';';
+    });
   }
 
   // Экранирует «одинокие» амперсанды, ломающие XML-парсер.
@@ -383,20 +428,37 @@
     return out;
   };
 
-  Serializer.prototype.table = function (node, level) {
-    var rows = directChildren(node, 'tr').map(function (tr) {
-      var cells = [];
-      var kids = tr.childNodes;
-      for (var c = kids[0]; c; c = c.nextSibling) {
-        if (c.nodeType !== 1) continue;
-        var tg = c.localName;
-        if (tg === 'td' || tg === 'th') {
-          cells.push('<' + tg + '>' + this.cellInner(c, level + 1) + '</' + tg + '>');
-        }
-      }
-      return '<tr>' + cells.join('') + '</tr>';
+  Serializer.prototype.tableRow = function (tr, level) {
+    var cells = '';
+    childElements(tr).forEach(function (c) {
+      var tg = c.localName;
+      if (tg !== 'td' && tg !== 'th') return;
+      var attrs = '';
+      var cid = attr(c, 'id');
+      if (cid) attrs += ' id="' + escapeXml(this.nodeId(c, cid)) + '"';
+      ['colspan', 'rowspan', 'align', 'valign'].forEach(function (a) {
+        var v = attr(c, a);
+        if (v) attrs += ' ' + a + '="' + escapeXml(v) + '"';
+      });
+      cells += '<' + tg + attrs + '>' + this.cellInner(c, level + 1) + '</' + tg + '>';
     }, this);
-    return '<table>' + rows.join('') + '</table>';
+    return '<tr>' + cells + '</tr>';
+  };
+
+  Serializer.prototype.table = function (node, level, iattr) {
+    var self = this;
+    function renderRows(container) {
+      var out = '';
+      childElements(container).forEach(function (c) {
+        var ln = c.localName;
+        if (ln === 'tr') out += self.tableRow(c, level);
+        else if (ln === 'thead' || ln === 'tbody' || ln === 'tfoot') {
+          out += '<' + ln + '>' + renderRows(c) + '</' + ln + '>';
+        }
+      });
+      return out;
+    }
+    return '<table' + (iattr || '') + '>' + renderRows(node) + '</table>';
   };
 
   Serializer.prototype.poem = function (node, level, iattr) {
@@ -407,8 +469,13 @@
         out += '<p class="poem-title">' + this.inline(c) + '</p>';
       } else if (ln === 'stanza') {
         out += '<div class="stanza">';
-        directChildren(c, 'v').forEach(function (v) {
-          out += '<p class="verse">' + this.inline(v) + '</p>';
+        childElements(c).forEach(function (sc) {
+          var sl = sc.localName;
+          if (sl === 'v') out += '<p class="verse">' + this.inline(sc) + '</p>';
+          else if (sl === 'title') out += '<p class="poem-title">' + this.inline(sc) + '</p>';
+          else if (sl === 'subtitle') out += '<p class="subtitle">' + this.inline(sc) + '</p>';
+          else if (sl === 'text-author') out += '<p class="text-author">' + this.inline(sc) + '</p>';
+          else out += this.block(sc, level + 1);
         }, this);
         out += '</div>';
       } else if (ln === 'text-author') {
@@ -447,9 +514,10 @@
         var href = attr(node, 'xlink:href').replace(/^#/, '');
         var img = this.binaries[href];
         if (!img) return '';
-        return '<p><img alt="" src="images/' + escapeXml(img.file) + '"/></p>';
+        var blockAlt = attr(node, 'alt') || attr(node, 'title') || '';
+        return '<p' + iattr + '><img alt="' + escapeXml(blockAlt) + '" src="images/' + escapeXml(img.file) + '"/></p>';
       }
-      case 'table': return this.table(node, level);
+      case 'table': return this.table(node, level, iattr);
       case 'text-author': return '<p class="text-author"' + iattr + '>' + this.inline(node) + '</p>';
       case 'section': {
         var sid = id;
@@ -727,7 +795,7 @@
       '.empty-line { text-indent: 0; }',
       'blockquote { margin: .8em 1.2em; border-left: 2px solid #bbb; padding-left: .6em; font-style: italic; }',
       'blockquote p { text-indent: 0; }',
-      '.poem { margin: .8em 0; } .poem-title, .poem .text-author { text-align: center; font-style: italic; text-indent: 0; }',
+      '.poem { margin: .8em 0; } .poem-title, .poem .text-author, p.subtitle { text-align: center; font-style: italic; text-indent: 0; }',
       '.verse { text-indent: 0; }',
       '.text-author { text-align: right; text-indent: 0; font-style: italic; }',
       '.date { text-align: right; text-indent: 0; font-style: italic; }',
@@ -812,10 +880,14 @@
     mainBodies.forEach(function (body) { idx += pushBodySections(body, null, idx); });
     serializer.inNotes = true;
     serializer.tocEnabled = false;
+    var notesRu = /^ru/i.test(meta.lang || '');
     notesBodies.forEach(function (body) {
       // каждое тело примечаний/комментариев — отдельная глава (с сохранением id-якорей)
       var nm = String(attr(body, 'name') || '').toLowerCase();
-      var label = headingOf(body) || (nm === 'comments' ? 'Комментарии' : 'Примечания');
+      var fallbackLabel = nm === 'comments'
+        ? (notesRu ? 'Комментарии' : 'Comments')
+        : (nm === 'footnotes' ? (notesRu ? 'Примечания' : 'Footnotes') : (notesRu ? 'Примечания' : 'Notes'));
+      var label = headingOf(body) || fallbackLabel;
       chapters.push({ title: label, html: serializer.sectionBody(body), notes: true });
       idx++;
     });
@@ -919,6 +991,7 @@
     // Картинки: пишем бинарники, которые встречаются в html глав, и обложку.
     var imageManifest = [];
     var coverId = null;
+    var usedImageItemIds = {};
     Object.keys(binaries).forEach(function (bid) {
       var b = binaries[bid];
       var fname = 'images/' + b.file;
@@ -927,7 +1000,11 @@
       used = used || !!b.isCover;
       if (used) oebps.file(fname, b.data);
       if (b.isCover) coverId = imageManifest.length;
-      imageManifest.push({ id: 'img_' + bid, href: fname, mediaType: b.mime, cover: !!b.isCover, write: used });
+      var itemId = sanitizeIdCandidate('img_' + bid) || ('img_' + (imageManifest.length + 1));
+      var baseItemId = itemId, n = 1;
+      while (usedImageItemIds[itemId]) itemId = baseItemId + '_' + (n++);
+      usedImageItemIds[itemId] = true;
+      imageManifest.push({ id: itemId, href: fname, mediaType: b.mime, cover: !!b.isCover, write: used });
     });
 
     // Отдельная страница обложки (cover.xhtml) для ридеров, которым нужен лист.

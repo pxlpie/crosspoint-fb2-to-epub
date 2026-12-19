@@ -14,11 +14,17 @@ How to use:
    - drop or choose .fb2 / .fb2.zip files from your device — the EPUB is
      saved to the /books folder on the reader's SD card;
    - or pick a folder on the reader and press Convert / Convert all.
-4. Optional: "Optimize EPUB for the reader (like the built-in optimizer)"
+   Original .fb2 / .fb2.zip files stay on the reader (not deleted or moved);
+   the EPUB is saved next to them.
+4. "Optimize for the reader screen (recommended)" is on by default and
    shrinks and grayscales images with the built-in firmware optimizer.
-   Settings are under the checkbox; the "Book" group also has "Skip already
-   converted books" (on by default) and optional "Split large chapters +
-   nested TOC" (off by default; 30 / 100 / 350 KB parts).
+   All other settings (destination folder, file name, book options, image
+   quality, reader screen, large-image mode) are in "More"; presets
+   "For the reader (recommended)" and "Economy" set them in one click.
+   "Skip already converted books" is on by default; "Split large chapters +
+   nested TOC" is off by default (30 / 100 / 350 KB parts).
+   The "Remember settings" checkbox keeps the panel state between visits;
+   the language selector is in the card header.
 5. Keep the page open while the conversion runs.
 
 РУССКИЙ
@@ -33,10 +39,15 @@ How to use:
    - перетащите или выберите файлы .fb2 / .fb2.zip с устройства — EPUB
      сохранится в папку /books на SD-карте ридера;
    - либо выберите папку на ридере и нажмите «Конвертировать» /
-     «Конвертировать все».
-4. По желанию: «Оптимизировать EPUB под ридер (как встроенный оптимизатор)»
-   уменьшит картинки и сделает их чёрно-белыми встроенным оптимизатором
-   прошивки. Настройки — под флажком; в группе «Книга» также есть «Пропускать
-   уже сконвертированные» (по умолчанию вкл) и опция «Разбивать большие
-   главы + вложенное оглавление» (по умолчанию выкл; части 30 / 100 / 350 КБ).
+     «Конвертировать все». Исходные файлы .fb2 / .fb2.zip остаются на
+     ридере (не удаляются и не перемещаются); EPUB сохраняется рядом с ними.
+4. «Оптимизировать под экран ридера (рекомендуется)» включено по умолчанию:
+   встроенный оптимизатор прошивки уменьшит картинки и сделает их
+   чёрно-белыми. Остальные настройки (папка назначения, имя файла, книга,
+   качество картинок, экран ридера, режим больших картинок) — в разделе
+   «Дополнительно»; пресеты «Для ридера (рекомендуется)» и «Экономно»
+   выставляют их одним нажатием. «Пропускать уже сконвертированные» включено
+   по умолчанию, «Разбивать большие главы + вложенное оглавление» — выключено
+   (части 30 / 100 / 350 КБ). Галочка «Запоминать настройки» сохраняет
+   состояние панели между визитами; выбор языка — в заголовке карточки.
 5. Не закрывайте страницу, пока идёт конвертация.

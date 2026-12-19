@@ -119,10 +119,12 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
    globals-shim the optimizer expects on the File Manager page. Screen profile
    comes from the `/api/status` `device` field: all supported boards have
    their own profile (see 8a). Defaults mirror the File Manager: quality
-   85, grayscale on, auto-crop off, no-op log functions. The "Optimize EPUB
-   for the reader (like the built-in optimizer)" checkbox disables the step. If
-   the optimizer fails, the error is shown in the status and the file is not
-   uploaded unoptimized.
+   85, grayscale on, auto-crop off, no-op log functions. The "Optimize for the
+   reader screen (recommended)" checkbox disables the step. Optimizer globals
+   are saved before the call and restored afterwards. If the optimizer fails
+   (missing `/js/epub-optimizer.js`, load error, unknown device, conversion
+   error), the error/warning is shown in the status and result list and the
+   unoptimized EPUB is still uploaded.
 
 5. **JSZip is the only external library**, taken from the firmware
    (`/js/jszip.min.js`), not stored in the plugin. The optimizer is also a
@@ -144,18 +146,24 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
    overwrite) with the same suffix retry on "File already exists". Upload
    progress feeds the shared progress bar.
 
-8. **Optimizer settings same as File Manager.** In the plugin panel: JPEG
-   quality (30/45/60/75/85/95 %), target device (Auto + every board from 8a),
-   rotation CW/CCW, min overlap (5/10/15 %), auto-crop margins (separate
-   checkbox), image mode (Normal / H-Split / V-Split / Rotate & fit / Auto).
-   True-grayscale is always on (as in File Manager for e-ink). Image modes
-   follow File Manager eligibility rules: H-Split only for landscapes with
-   width ≥ MAX_HEIGHT that don't fit the screen, V-Split for height ≥
-   MAX_HEIGHT, Rotate for landscapes that don't fit; covers (cover-image),
-   separators and tiny images (<200×200) stay Normal; Auto picks the best
-   eligible mode per image. On X4 (ESP32-C3) `DEVICE_EMBEDDED_FONTS=false`,
-   on S3/PSRAM boards `true`. Optimizer errors are reported in the status and
-   the file is not uploaded unoptimized.
+8. **Optimizer settings same as File Manager.** The main screen has the drop
+   zone, the "Optimize for the reader screen (recommended)" toggle and the
+   primary "Convert and upload" button; everything else is collapsed under
+   "More": destination folder ("Save to:"), file name mode, presets "For the
+   reader (recommended)" / "Economy", image quality (30/45/60/75/85/95 %),
+   reader screen (Auto + every board from 8a, the list appears only for
+   "Other device…"), large-image mode (As is / Split horizontally / Split
+   vertically / Rotate and fit / Auto (smart)), image rotation (CW/CCW, shown
+   only when the selected mode actually rotates images), auto-crop margins
+   and split overlap (5/10/15 %). The "Book" group (skip existing, split
+   chapters, part size) is disabled when optimization is off; reading
+   options only come from enabled controls. True-grayscale is always on (as
+   in File Manager for e-ink). Image modes follow File Manager eligibility
+   rules: H-Split only for landscapes with width ≥ MAX_HEIGHT that don't fit
+   the screen, V-Split for height ≥ MAX_HEIGHT, Rotate for landscapes that
+   don't fit; covers (cover-image), separators and tiny images (<200×200) stay
+   Normal; Auto picks the best eligible mode per image. On X4 (ESP32-C3)
+   `DEVICE_EMBEDDED_FONTS=false`, on S3/PSRAM boards `true`.
 
 8a. **All supported devices.** In `/api/status` the `device` field returns
     `BoardConfig::ACTIVE.name` (or `X3`/`X4` on ESP32-C3). The plugin
@@ -164,18 +172,27 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
     OnePage, LILYGO T5 S3, M5Paper v1.1/S3, Silkscreen, Murphy M4/M3,
     PaperColor — with their screen sizes and PSRAM/embedded-font flags
     (`DEVICE_EMBEDDED_FONTS` for the optimizer). The Target device list has
-    all models; "Auto" takes the device from `/api/status`, with a fallback
-    based on `embeddedFonts` for unknown names.
+    all models; "Auto" takes the device from `/api/status`. An unknown device
+    is never guessed as X4: optimization is disabled with a clear error in the
+    status, while conversion without optimization keeps working.
 
 9. **RU/EN localization.** All UI strings live in the `STRINGS` dictionary
-   (`plugin.js`), with an Auto / Русский / English switcher in the plugin card
-   (stored in `localStorage`); "Auto" follows the browser language. Switching
-   language rebuilds the card entirely. The panel also remembers its settings
+   (`plugin.js`), with a compact Auto / Русский / English selector in the card
+   header (`aria-label` = language; stored in `localStorage`); "Auto" follows
+   the browser language. Switching language rebuilds the card but keeps
+   selected local files and settings. The panel remembers its settings
    between visits in `localStorage` (`crosspoint.fb2toepub.settings`):
-   destination folder, naming mode, optimizer and book options. The UI uses the
-   host theme CSS variables, exposes status and labels to screen readers
-   (`role="status"`, `aria-live`, `aria-label`), supports keyboard operation of
-   the drop zone and uses larger touch targets.
+   destination folder, naming mode, optimizer/book options, "More" open state
+   and presets, controlled by the "Remember settings" checkbox (on by
+   default; when off, saved keys are cleared and nothing is stored). The
+   "More" summary shows current destination and file-name mode. Progress and
+   results sit in one block at the top: `role="status"`, `aria-live="polite"`,
+   per-file result list (ok/warning/skip/error) and an "Open file manager"
+   button after a batch. The same block lists books on the reader with the
+   count; the folder field has the label "Save to:" / «Сохранить в:». The UI
+   uses the host theme CSS variables, exposes labels to screen readers,
+   supports keyboard operation of the drop zone and uses larger touch targets
+   (44/48 px).
 
 10. **Plain JS, no build step**: updating = replacing the folder on the SD card;
     `fb2.js` is loaded via `api.pluginFile('fb2.js')`.
@@ -198,7 +215,11 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
     default; pass `skipExisting: false` to create a suffixed copy). The job
     action accepts `nameMode` (`title-author` | `title` | `source`;
     `keepName: true` is treated as `source`), `splitLargeChapters` (default
-    off) and `maxChapterKb` (default 100; UI options 30/100/350).
+    off), `maxChapterKb` (default 100; UI options 30/100/350) and the same
+    optimizer options as the UI: `quality` (1–100), `device`, `autoCrop`,
+    `overlap` (0–50), `handedness` (`left` | `right`), `imageMode` (`none` |
+    `hsplit` | `vsplit` | `rotate` | `landscape-rotate`). The action result is
+    `{ ok: true, skipped: boolean }` to stay within the 192-byte queue limit.
 
 ## Known limitations
 
@@ -206,9 +227,10 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
   hosting page open in the browser while conversion/batch runs.
 - The whole file is held in browser memory; 10–20 MB is fine.
 - The optimizer relies on internal `FilesPage.html` names (not a public
-  contract). If the firmware renames them, the optimizer fails; the error is
-  reported in the status and the file is not uploaded (uncheck "Optimize EPUB
-  for the reader (like the built-in optimizer)" to upload the EPUB as-is).
+  contract). If the firmware renames them or the device is unknown, the
+  optimizer fails with a warning in the status and the unoptimized EPUB is
+  still uploaded (uncheck "Optimize for the reader screen (recommended)" to
+  skip the step without a warning).
 - Image optimization on a phone for large books can take a noticeable time;
   graphics are processed on canvas, so a full browser is required.
 - Footnotes work where the FB2 has correct `id` anchors; notes bodies
@@ -230,7 +252,7 @@ Plugin Hub: the repository follows the automatic-discovery contract — public
 repo, GitHub topic `crosspoint-plugin`, exactly one direct-child
 `<plugin-id>.crosspoint-plugin/` payload folder whose stem matches
 `manifest.json -> name`, explicit `files`, and a non-draft, non-prerelease
-Release whose tag matches the manifest version (`v0.9.1`). Plugin Hub reads
+Release whose tag matches the manifest version (`v0.9.2`). Plugin Hub reads
 the payload from the Release tag, so publish a new version + Release for every
 runtime change.
 
@@ -247,7 +269,11 @@ node --check fb2-to-epub.crosspoint-plugin/plugin.js
 node --check fb2-to-epub.crosspoint-plugin/fb2.js
 ```
 
-A local core test (jszip + @xmldom/xmldom) checks: annotation, styles,
-`cover.xhtml`, spine/guide, footnotes (notes/comments/footnotes), images,
-tables, poems, epigraph/cite nesting, `empty-line`, optional chapter splitting
-and nested TOC, skip-existing metadata check, FB2.ZIP.
+`npm test` (or `node tests/run-all.mjs`) runs 15 Node test files (deps:
+`jszip`, `@xmldom/xmldom`, `iconv-lite`): annotation, styles, `cover.xhtml`,
+spine/guide, footnotes (notes/comments/footnotes), images, tables, poems,
+epigraph/cite nesting, `empty-line`, optional chapter splitting and nested
+TOC, skip-existing metadata check, optimizer fallback, state/localStorage,
+P2 edge cases, job API, manifest `files` check, and the heavy-book test
+(`andzhej_sapkovskij-bashnya_lastochki-61f1af9139c99.fb2.zip`, skipped when
+absent). GitHub Actions run syntax checks and the suite on push/PR.

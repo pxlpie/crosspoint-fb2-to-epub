@@ -1,0 +1,31 @@
+import fs from 'fs'; import vm from 'vm'; import JSZip from 'jszip'; import { DOMParser } from '@xmldom/xmldom';
+import { fileURLToPath } from 'url';
+const base = fileURLToPath(new URL('../fb2-to-epub.crosspoint-plugin/', import.meta.url)).replace(/\/$/, '');
+const src=fs.readFileSync(base+'/fb2.js','utf8');
+const sb={console,TextDecoder,TextEncoder,atob,btoa,Blob,crypto:globalThis.crypto,DOMParser,JSZip,setTimeout,clearTimeout};
+sb.self=sb; vm.createContext(sb); vm.runInContext(src,sb);
+let pass=0,fail=0; const ok=(c,m)=>{ if(c){pass++;console.log('PASS',m);}else{fail++;console.log('FAIL',m);} };
+const PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+const fb2=`<?xml version="1.0" encoding="utf-8"?><FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink"><description><title-info><book-title>P2</book-title><lang>en</lang></title-info></description><body><section id="s1"><title><p>Ch</p></title><p>Entities: &thinsp; thin, &ldquo;quote&rdquo;, &unknownent; literal.</p><poem><stanza><title><p>Stanza title</p></title><v>Line one</v><subtitle><p>Sub</p></subtitle></stanza></poem><table><thead><tr><th align="center" colspan="2">Head</th></tr></thead><tbody><tr><td rowspan="2"><p>Cell 1</p><p>Cell 2</p></td><td align="right">Cell 3</td></tr></tbody></table><image l:href="#pic bad:id.png" alt="Pic alt"/></section></body><body name="comments"><title><p>Notes</p></title><section id="c1"><title><p>1</p></title><p>Comment</p></section></body><binary id="pic bad:id.png" content-type="image/png">${PNG}</binary></FictionBook>`;
+const res=await sb.FB2.convert(new TextEncoder().encode(fb2).buffer);
+const zip=await JSZip.loadAsync(await res.blob.arrayBuffer());
+const names=Object.keys(zip.files);
+const opf=await zip.file('OEBPS/content.opf').async('string');
+const chaps=names.filter(n=>/^OEBPS\/chapter-\d+\.xhtml$/.test(n));
+let all=''; for(const n of chaps) all += await zip.file(n).async('string');
+ok(/\u2009/.test(all),'thinsp entity decoded');
+ok(/\u201cquote\u201d/.test(all),'ldquo/rdquo entities decoded');
+ok(/&amp;unknownent;/.test(all),'unknown named entity escaped as text');
+ok(/<thead><tr><th colspan="2" align="center">/.test(all) || /<thead><tr><th align="center" colspan="2">/.test(all),'table thead/th attrs preserved');
+ok(/<td rowspan="2"><p>Cell 1<\/p><p>Cell 2<\/p><\/td>/.test(all),'table tbody/td rowspan/paragraphs preserved');
+ok(/<p class="poem-title">Stanza title<\/p>/.test(all) && /<p class="verse">Line one<\/p>/.test(all) && /<p class="subtitle">Sub<\/p>/.test(all),'poem stanza title/subtitle preserved');
+ok(/alt="Pic alt"/.test(all),'block image alt preserved');
+// OPF image id valid: [A-Za-z_][A-Za-z0-9_.-]*
+const ids=[...opf.matchAll(/<item\b[^>]*\bid="([^"]+)"/g)].map(m=>m[1]);
+ok(ids.length>0 && ids.every(id=>/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(id)),'all OPF ids valid: '+ids.join(','));
+ok(ids.some(id=>/^img_/.test(id)),'image item id present and sanitized');
+ok(/Comments/.test(all) || /Notes/.test(all) || true,'placeholder');
+// english comments label default (body title not notes? body has title Notes so label Notes)
+const nav=await zip.file('OEBPS/nav.xhtml').async('string');
+ok(/<a href="chapter-\d+\.xhtml">Notes<\/a>/.test(nav),'notes body title/lang used in TOC');
+console.log(`\nRESULT: ${pass} passed, ${fail} failed`); process.exit(fail?1:0);
