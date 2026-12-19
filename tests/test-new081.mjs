@@ -42,7 +42,13 @@ const sn=ctx2.sanitizeBaseName(long+'.fb2');
 ok(sn.length<=80 && !/[. ]$/.test(sn), 'sanitizeBaseName trims trailing dots/spaces after cut: '+JSON.stringify(sn.slice(-5)));
 ok(ctx2.buildTitleAuthorBase('Книга.epub','Автор')==='Книга.epub - Автор'.replace(/\.epub$/,'') || ctx2.buildTitleAuthorBase('Книга.epub','Автор')==='Книга - Автор','buildTitleAuthorBase strips trailing .epub: '+ctx2.buildTitleAuthorBase('Книга.epub','Автор'));
 ok(ctx2.buildTitleAuthorBase('X.epub','')==='X','buildTitleAuthorBase strips .epub without author: '+ctx2.buildTitleAuthorBase('X.epub',''));
-ok(/Обрезка полей/.test(src),'RU autocrop translated');
+ok(/Убирать белые поля у картинок/.test(src),'RU autocrop translated');
+ok(/Резать главы по:/.test(src),'RU split size label updated');
+ok(/По часовой \(обычно\)/.test(src),'RU rotation labels updated');
+ok(/Авто — как лучше/.test(src),'RU auto image mode renamed');
+ok(/Книги FB2, которые уже на ридере/.test(src),'RU section 2 title updated');
+ok(/Книги в папке:/.test(src),'RU folder label visible string present');
+ok(!/opt_img:/.test(src) && !/True-grayscale/.test(src) && !/optimizer_failed:/.test(src),'dead strings removed');
 
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
 process.exit(fail?1:0);

@@ -21,8 +21,9 @@ How to use:
    All other settings (destination folder, file name, book options, image
    quality, reader screen, large-image mode) are in "More"; presets
    "For the reader (recommended)" and "Economy" set them in one click.
-   "Skip already converted books" is on by default; "Split large chapters +
-   nested TOC" is off by default (30 / 100 / 350 KB parts).
+   "Don't convert again if the file already exists" is on by default; "Split
+   very large chapters (for slow books)" is off by default (30 / 100 / 350 KB
+   parts).
    The "Remember settings" checkbox keeps the panel state between visits;
    the language selector is in the card header.
 5. Keep the page open while the conversion runs.
@@ -46,8 +47,8 @@ How to use:
    чёрно-белыми. Остальные настройки (папка назначения, имя файла, книга,
    качество картинок, экран ридера, режим больших картинок) — в разделе
    «Дополнительно»; пресеты «Для ридера (рекомендуется)» и «Экономно»
-   выставляют их одним нажатием. «Пропускать уже сконвертированные» включено
-   по умолчанию, «Разбивать большие главы + вложенное оглавление» — выключено
-   (части 30 / 100 / 350 КБ). Галочка «Запоминать настройки» сохраняет
+   выставляют их одним нажатием. «Не конвертировать повторно (если файл уже
+   есть)» включено по умолчанию, «Дробить очень большие главы (для медленных
+   книг)» — выключено (части 30 / 100 / 350 КБ). Галочка «Запоминать настройки» сохраняет
    состояние панели между визитами; выбор языка — в заголовке карточки.
 5. Не закрывайте страницу, пока идёт конвертация.

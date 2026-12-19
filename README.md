@@ -90,9 +90,9 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
      `id="notes"`), note sections get `note-section` styling plus a
      `↩` backlink (`<p class="note-backlink">`) to the source link (calibre-style);
    - **book structure options** (in Optimization settings → Book):
-     `Skip already converted books` (default on; checks the target name via
+     `Don't convert again if the file already exists` (default on; checks the target name via
      FB2 metadata before converting/uploading), and optional
-     `Split large chapters + nested TOC` (default off; splits chapters at
+     `Split very large chapters (for slow books)` (default off; splits chapters at
      block boundaries into 30 / 100 / 350 KB parts, one TOC entry per chapter,
      nested FB2 sections as sub-entries; note that in CrossPoint each part and
      TOC anchor starts a new page);
@@ -108,7 +108,7 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
      a **text cover** (title + authors) is generated;
    - **multiple authors** → one `<dc:creator>` per author;
    - **`FB2.inspect()`**: a quick metadata reader (title, authors, filename)
-     used by the "Skip already converted" check without building an EPUB;
+     used by the skip-existing check without building an EPUB;
    - tables, poems, epigraphs, citations; Cyrillic filenames keep `ё`/`й`,
      NFC normalization.
 
@@ -155,8 +155,9 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
    "Other device…"), large-image mode (As is / Split horizontally / Split
    vertically / Rotate and fit / Auto (smart)), image rotation (CW/CCW, shown
    only when the selected mode actually rotates images), auto-crop margins
-   and split overlap (5/10/15 %). The "Book" group (skip existing, split
-   chapters, part size) is disabled when optimization is off; reading
+   and split overlap (5/10/15 %, shown only in split modes). The "When
+   converting" group (skip existing, split chapters, part size) is disabled when
+   optimization is off; reading
    options only come from enabled controls. True-grayscale is always on (as
    in File Manager for e-ink). Image modes follow File Manager eligibility
    rules: H-Split only for landscapes with width ≥ MAX_HEIGHT that don't fit
@@ -204,12 +205,12 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
       (NFC, invalid chars → space, trim dots/spaces, base ≤ 180 chars with
       word-boundary trim); if the title is missing, fb2.js supplies `Untitled`;
     - **Title only**: `slugify(book-title)` from `fb2.js`;
-    - **Source file name**: the source `.fb2` / `.fb2.zip` name (extension
+    - **Same as source file**: the source `.fb2` / `.fb2.zip` name (extension
       stripped, FAT-safe, NFC, fallback to the title slug).
     If a file with the same name already exists (checked case-insensitively
     against `/api/files` and tracks the batch), a suffix ` (2)`, ` (3)`… is
     appended before `.epub` — like `reserveAvailableUploadFilename` in File
-    Manager. Nothing is overwritten. With "Skip already converted" enabled
+    Manager. Nothing is overwritten. With skip-existing enabled
     (default), the target name is checked against `/api/files` before
     converting/uploading (the job action checks `skipExisting: true` by
     default; pass `skipExisting: false` to create a suffixed copy). The job
@@ -236,7 +237,7 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
 - Footnotes work where the FB2 has correct `id` anchors; notes bodies
   `notes`, `comments` and `footnotes` are supported. Complex styles and
   attachments are handled on an as-needed basis.
-- With "Split large chapters + nested TOC" enabled, every split part is a
+- With "Split very large chapters (for slow books)" enabled, every split part is a
   separate spine item and every TOC anchor is treated as a chapter boundary by
   CrossPoint, so both can start a new page.
 
@@ -252,7 +253,7 @@ Plugin Hub: the repository follows the automatic-discovery contract — public
 repo, GitHub topic `crosspoint-plugin`, exactly one direct-child
 `<plugin-id>.crosspoint-plugin/` payload folder whose stem matches
 `manifest.json -> name`, explicit `files`, and a non-draft, non-prerelease
-Release whose tag matches the manifest version (`v0.9.2`). Plugin Hub reads
+Release whose tag matches the manifest version (`v0.9.3`). Plugin Hub reads
 the payload from the Release tag, so publish a new version + Release for every
 runtime change.
 

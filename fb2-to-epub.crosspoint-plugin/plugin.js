@@ -40,135 +40,139 @@
   // ------------------------------------------------------------------
   var STRINGS = {
     en: {
-      desc: 'Convert FB2 / FB2.ZIP to EPUB in this browser and save it to the reader.',
+      desc: 'Turns FB2 books into EPUB right in your browser and saves them to the reader.',
       language: 'Language', lang_auto: 'Auto',
-      sec1: 'Add books from this device',
+      sec1: 'Add books from your phone or computer',
       drop: 'Drop .fb2 / .fb2.zip files here or click to choose',
       remove: 'Remove', selected: 'Selected: {n}',
       convert_upload: 'Convert & upload', convert_upload_n: 'Convert & upload ({n})',
       dest: 'Save to:',
       optimize: 'Optimize for the reader screen (recommended)',
       optimize_desc: 'Shrinks images and strips unused fonts.',
-      opt_toggle: 'Optimization settings',
       extra_toggle: 'More',
       extra_summary_fmt: 'To: {dest} · Name: {name}',
+      summary_rotation_fmt: 'Rotation: {dir}',
+      rot_summary_cw: 'clockwise (usually)', rot_summary_ccw: 'counter-clockwise',
       sec2_count: 'On the reader: {n} FB2',
       presets_label: 'Presets',
       preset_reader: 'For the reader (recommended)',
       preset_economy: 'Economy',
-      mode_hint: 'Usually "As is" is enough; for wide illustrations try "Auto (smart)".',
-      book_section: 'Book',
-      skip_existing: "Skip already converted books (don't create copies)",
-      split_chapters: 'Split large chapters + nested TOC',
-      split_size: 'Part size:',
-      split_30: '30 KB (small)',
-      split_100: '100 KB',
-      split_max: '350 KB (X4 max)',
-      split_hint: 'Parts break at paragraph boundaries and start new pages; the chapter remains one TOC entry.',
+      mode_hint: 'Usually "As is" is enough; for wide illustrations try "Auto — best fit".',
+      book_section: 'When converting',
+      skip_existing: "Don't convert again if the file already exists",
+      split_chapters: 'Split very large chapters (for slow books)',
+      split_chapters_desc: 'Helps if the book is slow to open. Shorter chapters, more detailed TOC.',
+      split_size: 'Split chapters at:',
+      split_30: '30 KB — smaller parts',
+      split_100: '100 KB — normal',
+      split_max: '350 KB — only huge chapters',
+      split_hint: 'Breaks only between paragraphs; each part starts on a new page. The chapter stays one TOC entry.',
       opt_quality: 'Image quality', opt_device: 'Reader screen',
-      dev_auto: 'Auto (detected)', dev_x4: 'X4 (480×800)', dev_x3: 'X3 (528×792)', dev_other: 'Other device…',
-      opt_img: 'Image options', rot_cw: '↻ CW', rot_ccw: '↺ CCW',
+      dev_auto: 'Auto — your {device}', dev_auto_none: 'Auto', dev_other: 'Other device…',
+      rot_cw: 'Clockwise (usually)', rot_ccw: 'Counter-clockwise',
       rot_label: 'Image rotation', rot_desc: 'Which way to rotate a wide image (map, spread) to fit the reader screen. Usually leave default; change if the image or its parts read in an inconvenient order.',
-      grayscale: 'True-grayscale', autocrop: 'Auto-crop margins',
-      autocrop_on: 'Trim margins', autocrop_desc: 'Trim uniform borders and scale image content to fit',
+      autocrop: 'Trim blank margins?',
+      autocrop_on: 'Yes, trim margins', autocrop_desc: 'Crops empty borders and fits the image to the screen',
       opt_overlap: 'Overlap when cutting',
+      opt_overlap_desc: 'A small overlap at the cut so a line of text is not lost.',
       opt_mode: 'Large images',
       mode_normal: 'As is', mode_h: 'Cut horizontally', mode_v: 'Cut vertically',
-      mode_rotate: 'Rotate & fit', mode_auto: 'Auto (smart)',
+      mode_rotate: 'Rotate & fit', mode_auto: 'Auto — best fit',
       opt_hint: 'By default the built-in firmware optimizer settings are used. Change them only if the result looks wrong.',
       not_supported_files: 'Skipped {n} unsupported file(s); only .fb2 / .fb2.zip are accepted.',
       drop_hint: 'FB2 or FB2.ZIP · several files at once allowed',
       clear_all: 'Clear all', open_fm: 'Open file manager',
       dev_unknown: 'Device not detected — select the reader screen to enable image optimization.',
       kb: '{n} KB',
-      sec2: 'Convert books already on the reader',
+      sec2: 'FB2 books already on the reader',
       keep_sources: 'Original .fb2 / .fb2.zip files stay on the reader — the plugin does not delete or move them. The EPUB is saved next to them.',
       refresh: 'Refresh', convert_all: 'Convert all', convert: 'Convert',
       no_books: 'No FB2 books in {folder} — add books above.',
       no_files_selected: 'No .fb2 / .fb2.zip files selected.',
-      added: '{n} file(s) added.',
+      added: 'Files added: {n}',
       err: 'Error: {msg}',
       batch_line: '({i}/{n}) {name} — {stage}',
       stage_reading: 'reading…', stage_unpacking: 'unpacking…', stage_converting: 'converting…',
-      stage_optimizing: 'optimizing…', stage_optimizing_pct: 'optimizing {pct}%',
-      stage_uploading: 'uploading…', stage_uploading_pct: 'uploading {pct}%',
+      stage_optimizing: 'shrinking for the screen…', stage_optimizing_pct: 'shrinking for the screen {pct}%',
+      stage_uploading: 'uploading to the reader…', stage_uploading_pct: 'uploading to the reader {pct}%',
       stage_done: 'done',
-      stage_skipped: 'already converted',
-      done_summary: 'Done: {ok} converted, {skipped} skipped, {fail} failed',
-      optimizer_failed: 'EPUB optimizer failed: {msg}',
-      optimizer_fallback: 'Optimizer failed ({msg}); the EPUB was uploaded without optimization.',
-      name_mode_label: 'File name:',
+      stage_skipped: 'already there — skipped',
+      done_summary: 'Done: {ok} added, {skipped} skipped (already existed), {fail} failed',
+      optimizer_fallback: 'Could not shrink the book: {msg}. It will be saved without shrinking.',
+      name_mode_label: 'File name on the reader:',
       name_title_author: 'Title — Author',
       name_title: 'Title only',
-      name_source: 'Source file name',
+      name_source: 'Same as source file',
       progress_label: 'Conversion progress',
-      folder_label: 'Folder on the reader',
+      folder_label: 'Books in folder:',
       remember_settings: 'Remember settings',
     },
     ru: {
-      desc: 'Конвертация FB2 / FB2.ZIP в EPUB в этом браузере с загрузкой на ридер.',
+      desc: 'Превращает книги FB2 в EPUB прямо в браузере и кладёт их на ридер',
       language: 'Язык', lang_auto: 'Авто',
-      sec1: 'Добавить книги с этого устройства',
+      sec1: 'Добавить книги с телефона или компьютера',
       drop: 'Перетащите сюда .fb2 / .fb2.zip или нажмите, чтобы выбрать',
       remove: 'Удалить', selected: 'Выбрано: {n}',
       convert_upload: 'Конвертировать и загрузить', convert_upload_n: 'Конвертировать и загрузить ({n})',
       dest: 'Сохранить в:',
       optimize: 'Оптимизировать под экран ридера (рекомендуется)',
       optimize_desc: 'Уменьшит картинки и уберёт лишние шрифты.',
-      opt_toggle: 'Настройки оптимизации',
       extra_toggle: 'Дополнительно',
       extra_summary_fmt: 'Куда: {dest} · Имя: {name}',
+      summary_rotation_fmt: 'Поворот: {dir}',
+      rot_summary_cw: 'по часовой (обычно)', rot_summary_ccw: 'против часовой',
       sec2_count: 'На ридере: {n} FB2',
       presets_label: 'Пресеты',
       preset_reader: 'Для ридера (рекомендуется)',
       preset_economy: 'Экономно',
-      mode_hint: 'Обычно достаточно «Как есть»; для широких иллюстраций попробуйте «Авто (умный)».',
-      book_section: 'Книга',
-      skip_existing: 'Пропускать уже сконвертированные (не создавать копии)',
-      split_chapters: 'Разбивать большие главы + вложенное оглавление',
-      split_size: 'Размер части:',
-      split_30: '30 КБ (маленькая)',
-      split_100: '100 КБ',
-      split_max: '350 КБ (максимум для X4)',
-      split_hint: 'Части режутся по абзацам и начинают новую страницу; глава остаётся одним пунктом оглавления.',
+      mode_hint: 'Обычно достаточно «Как есть»; для широких иллюстраций попробуйте «Авто — как лучше».',
+      book_section: 'При конвертации',
+      skip_existing: 'Не конвертировать повторно (если файл уже есть)',
+      split_chapters: 'Дробить очень большие главы (для медленных книг)',
+      split_chapters_desc: 'Помогает, если книга тяжело открывается. Главы короче, оглавление подробнее.',
+      split_size: 'Резать главы по:',
+      split_30: '30 КБ — сильнее дробить',
+      split_100: '100 КБ — обычное',
+      split_max: '350 КБ — только огромные главы',
+      split_hint: 'Текст рвётся только между абзацами, части начинаются с новой страницы. В оглавлении глава остаётся одной строкой.',
       opt_quality: 'Качество картинок', opt_device: 'Экран ридера',
-      dev_auto: 'Авто (определено)', dev_x4: 'X4 (480×800)', dev_x3: 'X3 (528×792)', dev_other: 'Другое устройство…',
-      opt_img: 'Параметры изображений', rot_cw: '↻ по часовой', rot_ccw: '↺ против часовой',
+      dev_auto: 'Авто — ваш {device}', dev_auto_none: 'Авто', dev_other: 'Другое устройство…',
+      rot_cw: 'По часовой (обычно)', rot_ccw: 'Против часовой',
       rot_label: 'Поворот картинки', rot_desc: 'В какую сторону повернуть широкую картинку (карту, разворот), чтобы она влезла в экран ридера. Обычно оставьте как есть; меняйте, если картинка или её части читаются в неудобном порядке.',
-      grayscale: 'Ч/б (True-grayscale)', autocrop: 'Обрезка полей',
-      autocrop_on: 'Обрезать поля', autocrop_desc: 'Обрезать однотонные поля и вписать изображение в экран',
+      autocrop: 'Убирать белые поля у картинок?',
+      autocrop_on: 'Да, обрезать поля', autocrop_desc: 'Срежет пустые края и подгонит картинку под экран',
       opt_overlap: 'Перекрытие при разрезе',
+      opt_overlap_desc: 'Небольшой повтор полосы у разреза, чтобы не потерять строку.',
       opt_mode: 'Большие картинки',
       mode_normal: 'Как есть', mode_h: 'Разрезать по горизонтали', mode_v: 'Разрезать по вертикали',
-      mode_rotate: 'Повернуть и вписать', mode_auto: 'Авто (умный)',
+      mode_rotate: 'Повернуть и вписать', mode_auto: 'Авто — как лучше',
       opt_hint: 'По умолчанию используются настройки встроенного оптимизатора прошивки. Меняйте, только если результат выглядит не так.',
       not_supported_files: 'Пропущено неподходящих файлов: {n}; нужны .fb2 / .fb2.zip.',
       drop_hint: 'FB2 или FB2.ZIP · можно несколько файлов сразу',
       clear_all: 'Очистить всё', open_fm: 'Открыть файловый менеджер',
       dev_unknown: 'Устройство не определено — выберите экран ридера, чтобы включить оптимизацию картинок.',
       kb: '{n} КБ',
-      sec2: 'Конвертировать книги, уже лежащие на ридере',
+      sec2: 'Книги FB2, которые уже на ридере',
       keep_sources: 'Исходные файлы .fb2 / .fb2.zip остаются на ридере — плагин их не удаляет и не перемещает. EPUB сохраняется рядом с ними.',
       refresh: 'Обновить', convert_all: 'Конвертировать все', convert: 'Конвертировать',
       no_books: 'В папке {folder} пока нет FB2 — добавьте книги выше.',
       no_files_selected: 'Не выбрано файлов .fb2 / .fb2.zip.',
-      added: 'Добавлено файлов: {n}.',
+      added: 'Файлы добавлены: {n}',
       err: 'Ошибка: {msg}',
       batch_line: '({i}/{n}) {name} — {stage}',
-      stage_reading: 'чтение…', stage_unpacking: 'распаковка…', stage_converting: 'конвертация…',
-      stage_optimizing: 'оптимизация…', stage_optimizing_pct: 'оптимизация {pct}%',
-      stage_uploading: 'загрузка…', stage_uploading_pct: 'загрузка {pct}%',
+      stage_reading: 'читаем…', stage_unpacking: 'распаковываем…', stage_converting: 'конвертируем…',
+      stage_optimizing: 'ужимаем под экран…', stage_optimizing_pct: 'ужимаем под экран {pct}%',
+      stage_uploading: 'загружаем на ридер…', stage_uploading_pct: 'загружаем на ридер {pct}%',
       stage_done: 'готово',
-      stage_skipped: 'уже сконвертировано',
-      done_summary: 'Готово: сконвертировано {ok}, пропущено {skipped}, ошибок {fail}',
-      optimizer_failed: 'Ошибка оптимизатора EPUB: {msg}',
-      optimizer_fallback: 'Оптимизатор не сработал ({msg}); EPUB загружен без оптимизации.',
-      name_mode_label: 'Имя файла:',
+      stage_skipped: 'уже есть — пропущено',
+      done_summary: 'Готово: добавлено книг — {ok}, пропущено (уже были) — {skipped}, с ошибками — {fail}',
+      optimizer_fallback: 'Не удалось ужать книгу: {msg}. Книга загрузится без сжатия.',
+      name_mode_label: 'Название файла на ридере:',
       name_title_author: 'Название — Автор',
       name_title: 'Только название',
-      name_source: 'Исходное имя файла',
+      name_source: 'Как у исходного файла',
       progress_label: 'Прогресс конвертации',
-      folder_label: 'Папка на ридере',
+      folder_label: 'Книги в папке:',
       remember_settings: 'Запоминать настройки',
     }
   };
@@ -1122,7 +1126,8 @@
         '.fb2x .fb2x-panel.fb2x-disabled { opacity: .5; }',
         '.fb2x .fb2x-sec.fb2x-disabled { opacity: .5; }',
         '.fb2x .fb2x-details { margin: 6px 0 10px; }',
-        '.fb2x .fb2x-details > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 2px; font-size: 15px; font-weight: 600; user-select: none; }',
+        '.fb2x .fb2x-details > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 2px; font-size: 15px; font-weight: 600; user-select: none; flex-wrap: wrap; }',
+        '.fb2x .fb2x-details > summary .fb2x-summary { min-width: 0; }',
         '.fb2x .fb2x-details > summary::-webkit-details-marker { display: none; }',
         '.fb2x .fb2x-details > summary::before { content: "\\25B8"; display: inline-block; width: 14px; text-align: center; font-size: 12px; color: var(--muted-color, #8a8f98); }',
         '.fb2x .fb2x-details[open] > summary::before { content: "\\25BE"; }',
@@ -1132,6 +1137,7 @@
         '.fb2x .fb2x-split-sub label { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 4px; font-size: 15px; }',
         '.fb2x .fb2x-split-sub.fb2x-disabled { opacity: .5; }',
         '.fb2x .fb2x-split-hint { margin: 0 0 6px 26px; font-size: 13px; color: var(--muted-color, #555); }',
+        '.fb2x .fb2x-split-desc { margin: -2px 0 4px 26px; font-size: 13px; }',
         '.fb2x .fb2x-radio { display: flex; flex-wrap: wrap; gap: 6px 14px; }',
         '.fb2x .fb2x-radio label { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-size: 15px; cursor: pointer; }',
         '.fb2x .fb2x-radio input { width: 18px !important; height: 18px; margin: 0; flex: 0 0 auto; }',
@@ -1585,6 +1591,11 @@
       splitRow.appendChild(splitText);
       bookSec.appendChild(splitRow);
 
+      var splitDesc = document.createElement('div');
+      splitDesc.className = 'fb2x-split-desc fb2x-muted';
+      bindText(splitDesc, 'split_chapters_desc');
+      bookSec.appendChild(splitDesc);
+
       var splitSub = document.createElement('div');
       splitSub.className = 'fb2x-split-sub';
       var splitSizeLabel = document.createElement('label');
@@ -1638,13 +1649,13 @@
       var devSel = document.createElement('select');
       var autoOpt = document.createElement('option');
       autoOpt.value = 'auto';
-      var detectedSuffix = '';
+      var detectedName = '';
       if (detectedDevice && DEVICE_PROFILES[detectedDevice]) {
-        detectedSuffix = ' (' + DEVICE_PROFILES[detectedDevice].label + ')';
+        detectedName = DEVICE_PROFILES[detectedDevice].label;
       } else if (deviceStatus && deviceStatus.device) {
-        detectedSuffix = ' (' + deviceStatus.device + ')';
+        detectedName = String(deviceStatus.device);
       }
-      autoOpt.textContent = L('dev_auto') + detectedSuffix;
+      autoOpt.textContent = detectedName ? L('dev_auto', { device: detectedName }) : L('dev_auto_none');
       if (deviceStatus && deviceStatus.version) autoOpt.title = 'CrossPoint ' + deviceStatus.version;
       devSel.appendChild(autoOpt);
       var otherOpt = document.createElement('option');
@@ -1721,9 +1732,9 @@
         var m = getSelectedImageMode();
         var need = (m === 'hsplit' || m === 'rotate' || m === 'landscape-rotate');
         gSec.style.display = need ? '' : 'none';
+        oSec.style.display = (m === 'hsplit' || m === 'vsplit' || m === 'landscape-rotate') ? '' : 'none';
       }
       modeWrap.addEventListener('change', function () { syncRotationVisibility(); persistState(); });
-      syncRotationVisibility();
 
       // Обрезка полей
       var cSec = makeSection(L('autocrop'));
@@ -1751,6 +1762,11 @@
       });
       if (!oSel.value) oSel.value = '5';
       oSec.appendChild(wrapSelect(oSel));
+      var oDesc = document.createElement('div');
+      oDesc.className = 'fb2x-muted';
+      bindText(oDesc, 'opt_overlap_desc');
+      oSec.appendChild(oDesc);
+      syncRotationVisibility();
 
       function setImageMode(v) {
         var el = optPanel.querySelector('input[name="fb2-imgmode"][value="' + v + '"]');
@@ -1797,7 +1813,15 @@
       function updateExtraSummary() {
         var nm = (nameSel.options[nameSel.selectedIndex] && nameSel.options[nameSel.selectedIndex].textContent) || '';
         var dst = (destInput.value || '').trim() || DEFAULT_DEST;
-        extraMeta.textContent = L('extra_summary_fmt', { dest: dst, name: nm });
+        var text = L('extra_summary_fmt', { dest: dst, name: nm });
+        var modeEl = optPanel.querySelector('input[name="fb2-imgmode"]:checked');
+        var mode = modeEl ? modeEl.value : 'none';
+        if (mode === 'hsplit' || mode === 'rotate' || mode === 'landscape-rotate') {
+          var handEl = optPanel.querySelector('input[name="fb2-hand"]:checked');
+          var dir = handEl && handEl.value === 'left' ? L('rot_summary_ccw') : L('rot_summary_cw');
+          text += ' · ' + L('summary_rotation_fmt', { dir: dir });
+        }
+        extraMeta.textContent = text;
       }
 
       function captureStateFromDom() {
@@ -1872,11 +1896,15 @@
 
       var row = document.createElement('div');
       row.className = 'fb2x-row';
+      var folderLabel = document.createElement('label');
+      var folderLabelText = document.createElement('span');
+      bindText(folderLabelText, 'folder_label');
+      folderLabel.appendChild(folderLabelText);
       var folderInput = document.createElement('input');
       folderInput.type = 'text';
       folderInput.value = uiState.folder || DEFAULT_DEST;
-      folderInput.setAttribute('aria-label', L('folder_label'));
-      row.appendChild(folderInput);
+      folderLabel.appendChild(folderInput);
+      row.appendChild(folderLabel);
       sec2.appendChild(row);
 
       var deviceList = document.createElement('div');
