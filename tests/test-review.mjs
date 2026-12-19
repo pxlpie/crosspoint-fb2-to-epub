@@ -87,6 +87,13 @@ ok(/reservedNames && reservedNames\.size > 0/.test(src), 'inspect only when rese
 ok(!/i18nEls/.test(src), 'i18nEls removed');
 ok(!/grayscale: true/.test(src), 'grayscale dead field removed');
 ok((src.match(/\.fb2x-status \{/g) || []).length === 1, 'single .fb2x-status base rule');
+// --- design edits 0.9.6 ---
+ok(/lang_label: 'Язык'/.test(src) && /lang_label: 'Language'/.test(src), 'visible language label in both locales');
+ok(/lang_auto: 'Auto \(browser\)'/.test(src) && /lang_auto: 'Авто \(по браузеру\)'/.test(src), 'auto language option explains browser detection');
+ok(/extra_toggle: 'Optimization settings'/.test(src) && /extra_toggle: 'Доп\. настройки оптимизации'/.test(src), 'optimization settings toggle renamed');
+ok(/sec2_count: 'Found on the reader: \{n\}'/.test(src) && /sec2_count: 'Найдено на ридере: \{n\} шт'/.test(src), 'reader count without FB2');
+ok(/sec1\.appendChild\(optDetails\);[\s\S]{0,80}sec1\.appendChild\(localBtn\);/.test(src), 'settings details placed before primary convert button');
+
 
 // --- fb2.js: koi8-r, image collisions, relative links, date, uid ---
 const sb = { console, TextDecoder, TextEncoder, atob, btoa, Blob, crypto: globalThis.crypto, setTimeout, clearTimeout };

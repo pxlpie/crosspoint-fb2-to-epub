@@ -158,8 +158,9 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
 
 8. **Optimizer settings same as File Manager.** The main screen has the drop
    zone, the "Optimize for the reader screen (recommended)" toggle and the
-   primary "Convert and upload" button; everything else is collapsed under
-   "More": destination folder ("Save to:"), file name mode, presets "For the
+   primary "Convert and upload" button (last); everything else is collapsed
+   under "Optimization settings" (placed right after the optimization toggle):
+   destination folder ("Save to:"), file name mode, presets "For the
    reader (recommended)" / "Economy", image quality (30/45/60/75/85/95 %),
    reader screen (Auto + every board from 8a, the list appears only for
    "Other device…"), large-image mode (As is / Split horizontally / Split
@@ -270,7 +271,7 @@ Plugin Hub: the repository follows the automatic-discovery contract — public
 repo, GitHub topic `crosspoint-plugin`, exactly one direct-child
 `<plugin-id>.crosspoint-plugin/` payload folder whose stem matches
 `manifest.json -> name`, explicit `files`, and a non-draft, non-prerelease
-Release whose tag matches the manifest version (`v0.9.5`). Plugin Hub reads
+Release whose tag matches the manifest version (`v0.9.6`). Plugin Hub reads
 the payload from the Release tag, so publish a new version + Release for every
 runtime change.
 

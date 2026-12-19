@@ -19,7 +19,7 @@ How to use:
 4. "Optimize for the reader screen (recommended)" is on by default and
    shrinks and grayscales images with the built-in firmware optimizer.
    All other settings (destination folder, file name, book options, image
-   quality, reader screen, large-image mode) are in "More"; presets
+   quality, reader screen, large-image mode) are in "Optimization settings"; presets
    "For the reader (recommended)" and "Economy" set them in one click.
    The nested table of contents is always complete. "Don't convert again if the
    file already exists" is on by default; "Split large leaf chapters (for slow
@@ -46,7 +46,7 @@ How to use:
    встроенный оптимизатор прошивки уменьшит картинки и сделает их
    чёрно-белыми. Остальные настройки (папка назначения, имя файла, книга,
    качество картинок, экран ридера, режим больших картинок) — в разделе
-   «Дополнительно»; пресеты «Для ридера (рекомендуется)» и «Экономно»
+   «Доп. настройки оптимизации»; пресеты «Для ридера (рекомендуется)» и «Экономно»
    выставляют их одним нажатием. «Не конвертировать повторно (если файл уже
    Вложенное оглавление всегда полное. «Не конвертировать повторно (если файл
    уже есть)» включено по умолчанию, «Дробить большие конечные главы (для

@@ -55,7 +55,7 @@
   var STRINGS = {
     en: {
       desc: 'Turns FB2 books into EPUB right in your browser and saves them to the reader.',
-      language: 'Language', lang_auto: 'Auto',
+      language: 'Language', lang_label: 'Язык', lang_auto: 'Auto (browser)',
       sec1: 'Add books from your phone or computer',
       drop: 'Drop .fb2 / .fb2.zip files here or click to choose',
       remove: 'Remove', selected: 'Selected: {n}',
@@ -63,11 +63,11 @@
       dest: 'Save to:',
       optimize: 'Optimize for the reader screen (recommended)',
       optimize_desc: 'Shrinks images and strips unused fonts.',
-      extra_toggle: 'More',
+      extra_toggle: 'Optimization settings',
       extra_summary_fmt: 'To: {dest} · Name: {name}',
       summary_rotation_fmt: 'Rotation: {dir}',
       rot_summary_cw: 'clockwise (usually)', rot_summary_ccw: 'counter-clockwise',
-      sec2_count: 'On the reader: {n} FB2',
+      sec2_count: 'Found on the reader: {n}',
       presets_label: 'Presets',
       preset_reader: 'For the reader (recommended)',
       preset_economy: 'Economy',
@@ -123,7 +123,7 @@
     },
     ru: {
       desc: 'Превращает книги FB2 в EPUB прямо в браузере и кладёт их на ридер',
-      language: 'Язык', lang_auto: 'Авто',
+      language: 'Язык', lang_label: 'Language', lang_auto: 'Авто (по браузеру)',
       sec1: 'Добавить книги с телефона или компьютера',
       drop: 'Перетащите сюда .fb2 / .fb2.zip или нажмите, чтобы выбрать',
       remove: 'Удалить', selected: 'Выбрано: {n}',
@@ -131,11 +131,11 @@
       dest: 'Сохранить в:',
       optimize: 'Оптимизировать под экран ридера (рекомендуется)',
       optimize_desc: 'Уменьшит картинки и уберёт лишние шрифты.',
-      extra_toggle: 'Дополнительно',
+      extra_toggle: 'Доп. настройки оптимизации',
       extra_summary_fmt: 'Куда: {dest} · Имя: {name}',
       summary_rotation_fmt: 'Поворот: {dir}',
       rot_summary_cw: 'по часовой (обычно)', rot_summary_ccw: 'против часовой',
-      sec2_count: 'На ридере: {n} FB2',
+      sec2_count: 'Найдено на ридере: {n} шт',
       presets_label: 'Пресеты',
       preset_reader: 'Для ридера (рекомендуется)',
       preset_economy: 'Экономно',
@@ -1201,8 +1201,9 @@
         '.fb2x .fb2x-drop { border: 2px dashed var(--control-border, #b9c6d8); border-radius: 8px; padding: 16px 12px; text-align: center; cursor: pointer; }',
         '.fb2x .fb2x-drop.fb2x-dragover { border-color: var(--accent-color, #b9c6d8); background: var(--accent-color-10, #eef3fa); }',
         '.fb2x .fb2x-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; }',
-        '.fb2x .fb2x-check { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; cursor: pointer; font-size: 15px; }',
-        '.fb2x .fb2x-check input { width: 18px !important; height: 18px; margin: 0; flex: 0 0 auto; }',
+        '.fb2x .fb2x-check { display: flex; align-items: flex-start; gap: 6px; width: 100%; max-width: 100%; min-height: 44px; cursor: pointer; font-size: 15px; line-height: 1.35; }',
+        '.fb2x .fb2x-check > span { flex: 1 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }',
+        '.fb2x .fb2x-check input { width: 18px !important; height: 18px; margin: 2px 0 0 0 !important; flex: 0 0 auto; }',
         '.fb2x .fb2x-panel { border: 1px solid var(--border-color, #dde3ea); border-radius: 8px; padding: 10px 12px; margin: 6px 0 10px; font-size: 14px; min-width: 0; }',
         '.fb2x .fb2x-panel.fb2x-disabled { opacity: .5; }',
         '.fb2x .fb2x-sec.fb2x-disabled { opacity: .5; }',
@@ -1235,10 +1236,16 @@
         '.fb2x .fb2x-list-meta { font-size: 12px; color: var(--muted-color, #555); margin-left: 6px; }',
         '.fb2x .fb2x-list-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0; min-width: 0; }',
         '.fb2x .fb2x-list-row > span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
-        '.fb2x .fb2x-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }',
+        '.fb2x .fb2x-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }',
         '.fb2x .fb2x-head h2 { margin: 0; }',
-        '.fb2x .fb2x-lang { flex: 0 0 auto; width: auto; min-width: 110px; font-size: 14px; }',
-        '.fb2x .fb2x-lang select { font-size: 14px; padding-top: 6px; padding-bottom: 6px; }',
+        '.fb2x .fb2x-lang-wrap { display: flex; align-items: center; gap: 8px; margin-left: auto; min-width: 0; }',
+        '.fb2x .fb2x-lang-label { font-size: 13px; color: var(--muted-color, #555); white-space: nowrap; }',
+        '.fb2x .fb2x-select.fb2x-lang { flex: 0 0 auto; width: auto; min-width: 0; font-size: 14px; }',
+        '.fb2x .fb2x-lang select { font-size: 14px; padding: 6px 32px 6px 10px; min-height: 44px; }',
+        '.fb2x .fb2x-select.fb2x-lang::after { right: 10px; }',
+        '@media (max-width: 480px) {',
+        '  .fb2x .fb2x-lang-wrap { margin-left: 0; width: 100%; justify-content: space-between; }',
+        '}',
         '.fb2x .fb2x-drop-hint { font-size: 13px; color: var(--muted-color, #555); margin-top: 4px; }',
         '.fb2x .fb2x-res-error { color: var(--danger-color, #c0392b); }',
         '.fb2x .fb2x-res-warn { color: var(--warning-text, #78561d); }',
@@ -1298,10 +1305,17 @@
         uiButtons.length = 0;
         loadDeviceStatus().then(function () { buildCard(container, api); });
       };
+      var langRow = document.createElement('label');
+      langRow.className = 'fb2x-lang-wrap';
+      var langLabel = document.createElement('span');
+      langLabel.className = 'fb2x-lang-label';
+      bindText(langLabel, 'lang_label');
+      langRow.appendChild(langLabel);
       var langWrap = document.createElement('span');
       langWrap.className = 'fb2x-select fb2x-lang';
       langWrap.appendChild(langSel);
-      head.appendChild(langWrap);
+      langRow.appendChild(langWrap);
+      head.appendChild(langRow);
       card.appendChild(head);
 
       var desc = document.createElement('p');
@@ -1945,8 +1959,8 @@
         });
       }, 'primary');
       localBtn.disabled = true;
-      sec1.appendChild(localBtn);
       sec1.appendChild(optDetails);
+      sec1.appendChild(localBtn);
       card.appendChild(sec1);
 
       // ============ Секция 2: книги на ридере ============
