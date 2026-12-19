@@ -19,9 +19,18 @@
   // Декодирование текста FB2 из байтов (sniff кодировки по XML-прологу)
   // ---------------------------------------------------------------------
   function normalizeEncoding(name) {
-    var x = String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (x === 'windows1251' || x === 'cp1251' || x === 'win1251' || x === 'ms1251') return 'windows-1251';
-    return x;
+    var raw = String(name || '').trim().toLowerCase();
+    var x = raw.replace(/[^a-z0-9]/g, '');
+    if (x === 'utf8') return 'utf-8';
+    if (x === 'koi8r') return 'koi8-r';
+    if (x === 'koi8u') return 'koi8-u';
+    if (x === 'ibm866' || x === 'cp866' || x === 'dos866' || x === '866') return 'ibm866';
+    var w = /^(?:windows|win|cp|ms)(125[0-8])$/.exec(x);
+    if (w) return 'windows-' + w[1];
+    var i = /^iso8859(9|1[0-6]|[1-8])$/.exec(x);
+    if (i) return 'iso-8859-' + i[1];
+    if (x === 'utf16le' || x === 'utf16be' || x === 'macintosh' || x === 'xmaccyrillic') return x;
+    return raw || 'utf-8';
   }
 
   function sniffEncoding(bytes) {
@@ -225,6 +234,40 @@
     return '';
   }
 
+  function normalizeW3CDTF(value) {
+    var s = String(value || '').trim();
+    if (!s) return '';
+    if (!/^\d{4}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?)?(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/.test(s)) return '';
+    var m = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?/.exec(s);
+    if (m && m[3]) {
+      var mon = Number(m[2]), day = Number(m[3]);
+      var max = new Date(Number(m[1]), mon, 0).getDate();
+      if (day < 1 || day > max) return '';
+    }
+    if (s.indexOf('T') > 0 && isNaN(Date.parse(s))) return '';
+    return s;
+  }
+
+  function hash32(str, seed) {
+    var h = seed >>> 0;
+    for (var i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = (h + ((h << 6) >>> 0) + (h << 16)) >>> 0;
+      h = (h * 2654435761) >>> 0;
+    }
+    return h >>> 0;
+  }
+  function hex8(n) { return ('00000000' + (n >>> 0).toString(16)).slice(-8); }
+  function stableUid(seed) {
+    var s = hex8(hash32(seed, 0x811c9dc5)) +
+      hex8(hash32(seed, 0x9e3779b9)) +
+      hex8(hash32(seed, 0x85ebca6b)) +
+      hex8(hash32(seed, 0xc2b2ae35));
+    var variant = ((parseInt(s.charAt(16), 16) & 3) | 8).toString(16);
+    return 'urn:uuid:' + s.slice(0, 8) + '-' + s.slice(8, 12) + '-5' + s.slice(13, 16) +
+      '-' + variant + s.slice(17, 20) + '-' + s.slice(20, 32);
+  }
+
   function escapeXml(s) {
     return String(s)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -365,8 +408,9 @@
               String(attr(node, 'type') || '').toLowerCase().indexOf('note') >= 0;
             if (isNote) { cls += ' note-link'; epubType = ' epub:type="noteref"'; noteTarget = mappedTarget; }
           } else if (rawHref.indexOf(':') < 0) {
-            href = '#' + this.mapId(rawHref);
-            cls = 'internal-link';
+            // Относительная ссылка на другой файл (без #) — не якорь:
+            // оставляем как есть, иначе она ломает переход.
+            href = rawHref;
           }
         }
         var id = attr(node, 'id');
@@ -1113,6 +1157,7 @@
     });
     var idrefs = spine.map(function (id) { return '    <itemref idref="' + escapeXml(id) + '"/>'; });
     var modified = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+    var dcDate = normalizeW3CDTF(meta.date) || modified.slice(0, 10);
     var creators = (meta.authors && meta.authors.length) ? meta.authors : (meta.author ? [meta.author] : []);
     var creatorsXml = creators.map(function (a) {
       return '    <dc:creator>' + escapeXml(a) + '</dc:creator>';
@@ -1121,7 +1166,7 @@
       '    <dc:title>' + escapeXml(meta.title) + '</dc:title>\n' +
       (creatorsXml ? creatorsXml + '\n' : '') +
       '    <dc:language>' + escapeXml(meta.lang) + '</dc:language>\n' +
-      (meta.date ? '    <dc:date>' + escapeXml(meta.date) + '</dc:date>\n' : '    <dc:date>' + modified.slice(0, 10) + '</dc:date>\n') +
+      '    <dc:date>' + escapeXml(dcDate) + '</dc:date>\n' +
       '    <meta property="dcterms:modified">' + modified + '</meta>';
     if (coverId !== null && imageManifest[coverId]) {
       md += '\n    <meta name="cover" content="' + escapeXml(imageManifest[coverId].id) + '"/>';
@@ -1245,13 +1290,24 @@
 
     // Бинарники: <binary id="" content-type="">base64</binary>
     var binaries = {};
+    var usedImageFiles = {};
     byTag(doc, 'binary').forEach(function (b) {
       var id = attr(b, 'id');
       if (!id) return;
+      if (binaries[id]) return;
       var mime = attr(b, 'content-type') || 'image/jpeg';
       var data = base64ToUint8(deepText(b));
       var ext = mimeToExt(mime);
-      binaries[id] = { id: id, mime: mime, ext: ext, file: imageFileName(id, ext), data: data, isCover: false };
+      var baseFile = imageFileName(id, ext);
+      var fileName = baseFile, n = 1;
+      while (usedImageFiles[fileName.toLowerCase()]) {
+        var dot = baseFile.lastIndexOf('.');
+        var stem = dot > 0 ? baseFile.slice(0, dot) : baseFile;
+        var tail = dot > 0 ? baseFile.slice(dot) : '';
+        fileName = stem + '_' + (n++) + tail;
+      }
+      usedImageFiles[fileName.toLowerCase()] = true;
+      binaries[id] = { id: id, mime: mime, ext: ext, file: fileName, data: data, isCover: false };
     });
 
     // Эвристики обложки: точный id из <coverpage> → basename/вхождение →
@@ -1259,8 +1315,9 @@
     var chosenCover = chooseCoverId(binaries, coverId);
     if (chosenCover) binaries[chosenCover].isCover = true;
 
+    var uidSeed = [m.title, m.authors.join(','), m.date, m.lang, input.byteLength || 0].join('|');
     var meta = {
-      uid: 'urn:uuid:' + uuidv4(),
+      uid: stableUid(uidSeed),
       title: m.title,
       authors: m.authors,
       author: m.author,

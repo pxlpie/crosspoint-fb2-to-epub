@@ -51,10 +51,10 @@ ok(ctx.sanitizeBaseName('   .fb2')==='' ,'sanitizeBaseName empty after strip');
 ok(ctx.sanitizeBaseName('a'.repeat(120)+'.fb2').length===80,'sanitizeBaseName 80 cap');
 
 // unique name via stubs
-const ctx2={console, Set, Map, decodeURIComponent, encodeURIComponent};
+const ctx2={console, Set, Map, decodeURIComponent, encodeURIComponent, DEFAULT_DEST:'/books'};
 ctx2.window={location:{hostname:'crosspoint.local'}};
 vm.createContext(ctx2);
-for (const n of ['splitEpubName','normNameKey','isNameTaken','addName','isFileExistsError']) vm.runInContext(extract(n), ctx2);
+for (const n of ['normalizeDirPath','splitEpubName','normNameKey','isNameTaken','addName','isFileExistsError']) vm.runInContext(extract(n), ctx2);
 vm.runInContext('async '+extract('uploadWithUniqueName'), ctx2);
 let calls=[];
 ctx2.ensureDir=async()=>{};
@@ -71,6 +71,13 @@ ctx2.httpUploadNoOverwrite=async(dest,blob,name)=>{ calls.push('http:'+name); if
 const r2=await ctx2.uploadWithUniqueName('/books', {}, 'X', new Set());
 ok(r2.filename==='X (2).epub','HTTP fallback suffix retry: '+r2.filename);
 ok(calls.join(',')==='http:X.epub,http:X (2).epub','HTTP called twice with suffix: '+calls.join(','));
+// partial WS failure => HTTP overwrite of the same (own) filename, no " (2)"
+ctx2.uploadViaWebSocket=async()=>{ const e=new Error('WebSocket closed during upload'); e.partial=true; throw e; };
+let httpCalls=[];
+ctx2.httpUploadNoOverwrite=async(dest,blob,name,ow)=>{ httpCalls.push([name,!!ow]); if (!ow) { const e=new Error('File already exists: P.epub'); throw e; } return dest+'/'+name; };
+const r3=await ctx2.uploadWithUniqueName('/books', {}, 'P', new Set());
+ok(r3.filename==='P.epub','partial WS retry keeps original name: '+r3.filename);
+ok(httpCalls.some(c=>c[0]==='P.epub'&&c[1]===true),'overwrite used only for partial WS retry: '+JSON.stringify(httpCalls));
 
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
 process.exit(fail?1:0);

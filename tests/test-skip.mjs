@@ -94,5 +94,13 @@ function report(frac,stage){ reports.push([frac,stage]); }
   const r=await ctx.processTask({name:'x.fb2', read:async()=>new ArrayBuffer(1)}, '/books', false, report, {}, {nameMode:'title-author', reserved:new Set(['новая книга - иван петров.epub']), skipExisting:true}, {});
   ok(!r.skipped && ctx.calls.some(c=>c.op==='convert'),'inspect failure falls back to conversion');
 }
+// 7) no reserved names => inspect is skipped (no double XML parse)
+{
+  const state={inspect:{title:'Новая книга', authors:['Иван Петров'], author:'Иван Петров', filename:'Новая книга.epub'}};
+  const ctx=makeCtx(state);
+  const r=await ctx.processTask({name:'x.fb2', read:async()=>new ArrayBuffer(1)}, '/books', false, report, {}, {nameMode:'title-author', reserved:new Set(), skipExisting:true}, {});
+  ok(!r.skipped && ctx.calls.some(c=>c.op==='convert'),'empty reserved: converts');
+  ok(!ctx.calls.some(c=>c.op==='inspect'),'empty reserved: inspect not called');
+}
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
 process.exit(fail?1:0);

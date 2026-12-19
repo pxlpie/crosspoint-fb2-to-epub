@@ -23,13 +23,27 @@
 
   var DEFAULT_DEST = '/books';
 
+  function normalizeDirPath(value, fallback) {
+    var s = String(value === undefined || value === null ? '' : value).trim();
+    if (!s) return fallback || DEFAULT_DEST;
+    if (s.charAt(0) !== '/') s = '/' + s;
+    s = s.replace(/\/+/g, '/');
+    if (s.length > 1) s = s.replace(/\/+$/, '');
+    return s || '/';
+  }
+
+  function cloneOptSettings(o) {
+    var c = {};
+    for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) c[k] = o[k];
+    return c;
+  }
+
   function defaultOptSettings() {
     return {
       quality: 85,
       device: 'auto',
       handedness: 'right',
       overlap: 5,
-      grayscale: true,
       autoCrop: false,
       imageMode: 'none'
     };
@@ -258,7 +272,6 @@
     var optReady = null;   // встроенный оптимизатор + шим его глобалов
     var busy = false;
     var ensuredDirs = {};
-    var i18nEls = [];
     var uiButtons = [];
     var uiState = loadUiState();
     var localFiles = []; // выбранные локальные файлы (File нельзя сохранить в localStorage)
@@ -287,7 +300,6 @@
       return s;
     }
     function bindText(el, key) {
-      i18nEls.push({ el: el, key: key });
       el.textContent = L(key);
       return el;
     }
@@ -315,7 +327,10 @@
           if (typeof window.JSZip === 'undefined') throw new Error('JSZip unavailable');
           if (!window.FB2) throw new Error('FB2 core unavailable');
           return true;
-        })();
+        })().catch(function (e) {
+          ready = null;
+          throw e;
+        });
       }
       return ready;
     }
@@ -435,9 +450,16 @@
         } catch (e) {}
         return null;
       }
-      // Старые прошивки без поля device: X3/X4 по косвенному признаку.
-      if (status && status.embeddedFonts === true) return 'xteink_x4_pro';
-      return 'X4';
+      // Старая прошивка без поля device (есть версия или поля статуса):
+      // X3/X4 по косвенному признаку. Пустой статус (сбой /api/status) —
+      // не угадываем X4 вслепую, оптимизация ждёт выбора устройства.
+      if (status && typeof status === 'object' && !status._failed) {
+        if (status.embeddedFonts === true) return 'xteink_x4_pro';
+        if (status.version || status.device === undefined) {
+          if (status.version) return 'X4';
+        }
+      }
+      return null;
     }
 
     function applyOptimizerSettings(opts) {
@@ -511,16 +533,22 @@
       window.showLog = function () {};
       window.hideLog = function () {};
       window.exportLogToFile = function () {};
-      applyOptimizerSettings({});
+      // Настройки (профиль экрана и т. п.) применяет applyOptimizerSettings
+      // в момент оптимизации; здесь кэшированный статус может быть ещё не
+      // известен (неизвестное устройство / повторный запрос /api/status).
     }
 
-    async function loadDeviceStatus() {
-      if (deviceStatus) return deviceStatus;
+    async function loadDeviceStatus(force) {
+      if (deviceStatus && !deviceStatus._failed && !force) return deviceStatus;
       try {
-        var st = await (await fetch('/api/status')).json();
-        deviceStatus = st || {};
+        var r = await fetch('/api/status');
+        if (!r.ok) throw new Error('/api/status ' + r.status);
+        var st = await r.json();
+        deviceStatus = (st && typeof st === 'object') ? st : { _failed: true };
       } catch (e) {
-        deviceStatus = {};
+        // Ошибку не кэшируем навсегда: объект помечен _failed и запрос
+        // повторится при следующем вызове; устройство не угадываем.
+        deviceStatus = { _failed: true };
       }
       detectedDevice = detectProfile(deviceStatus);
       return deviceStatus;
@@ -543,7 +571,10 @@
           throw e;
         });
       }
-      return optReady.then(function () {
+      return optReady.then(async function () {
+        // Повтор /api/status, если прошлый запрос не удался (ошибка не
+        // кэшируется навсегда); при успехе detectedDevice обновится.
+        if (!deviceStatus || deviceStatus._failed) await loadDeviceStatus();
         installOptimizerShim();
         return true;
       });
@@ -551,6 +582,13 @@
 
     async function optimizeEpub(blob, filename, opts, onPct) {
       try {
+        // Ручной выбор устройства (opts.device) должен работать, даже если
+        // /api/status вернул неизвестное имя: даём detectedDevice шанс
+        // получить профиль из opts до проверки в applyOptimizerSettings.
+        if (opts && opts.device && opts.device !== 'auto') {
+          var manualDev = normalizeDeviceKey(opts.device);
+          if (manualDev) detectedDevice = manualDev;
+        }
         await ensureOptimizer();
         protectedCropPaths = new Set();
         if (opts && opts.autoCrop) {
@@ -602,6 +640,7 @@
     }
 
     async function ensureDir(dir) {
+      dir = normalizeDirPath(dir, '/');
       if (!dir || dir === '/') return;
       if (ensuredDirs[dir]) return;
       var parts = dir.split('/').filter(Boolean);
@@ -634,29 +673,43 @@
       return 'ws://' + host + ':81/';
     }
 
+    var WS_IDLE_TIMEOUT_MS = 15000;
     async function uploadViaWebSocket(blob, filename, destDir, onProgress) {
       var buf = await blob.arrayBuffer();
       var CHUNK = 4096;
       return await new Promise(function (resolve, reject) {
         var settled = false;
+        var sentAny = false;
         var ws;
+        var timer = null;
+        function clearTimer() { if (timer) { clearTimeout(timer); timer = null; } }
+        function armTimer() {
+          clearTimer();
+          timer = setTimeout(function () { fail('WebSocket upload timeout'); }, WS_IDLE_TIMEOUT_MS);
+        }
+        function fail(msg) {
+          if (settled) return; settled = true;
+          clearTimer();
+          try { ws.close(); } catch (e) {}
+          var err = new Error(msg);
+          err.partial = sentAny;
+          reject(err);
+        }
         try {
           ws = new WebSocket(wsUrl());
         } catch (e) { reject(new Error('WS connect failed')); return; }
         ws.binaryType = 'arraybuffer';
-        function fail(msg) {
-          if (settled) return; settled = true;
-          try { ws.close(); } catch (e) {}
-          reject(new Error(msg));
-        }
+        armTimer();
         ws.onerror = function () { fail('WebSocket connection failed'); };
         ws.onclose = function () { if (!settled) fail('WebSocket closed during upload'); };
         ws.onopen = function () {
+          armTimer();
           ws.send('START:' + filename + ':' + buf.byteLength + ':' + destDir);
         };
         ws.onmessage = async function (ev) {
           var msg = ev.data;
-          if (typeof msg !== 'string') return;
+          if (typeof msg !== 'string') { armTimer(); return; }
+          armTimer();
           if (msg === 'READY') {
             try {
               var offset = 0;
@@ -667,13 +720,16 @@
                 }
                 if (ws.readyState !== WebSocket.OPEN) throw new Error('WebSocket closed during upload');
                 ws.send(buf.slice(offset, end));
+                sentAny = true;
                 offset = end;
+                armTimer();
                 if (onProgress) onProgress(offset / buf.byteLength);
               }
             } catch (e) { fail((e && e.message) || 'WebSocket send failed'); }
           } else if (msg === 'DONE') {
             if (settled) return;
             settled = true;
+            clearTimer();
             if (onProgress) onProgress(1);
             try { ws.close(); } catch (e) {}
             resolve();
@@ -733,8 +789,9 @@
     }
     async function fetchDirNames(destDir) {
       var names = new Set();
+      destDir = normalizeDirPath(destDir, DEFAULT_DEST);
       try {
-        var r = await fetch('/api/files?path=' + encodeURIComponent(destDir || '/'));
+        var r = await fetch('/api/files?path=' + encodeURIComponent(destDir));
         if (r.ok) {
           var items = await r.json();
           if (Array.isArray(items)) {
@@ -744,10 +801,12 @@
       } catch (e) { /* пустой набор — коллизии разрулит сервер */ }
       return names;
     }
-    async function httpUploadNoOverwrite(destDir, blob, filename) {
+    async function httpUploadNoOverwrite(destDir, blob, filename, overwrite) {
+      destDir = normalizeDirPath(destDir, DEFAULT_DEST);
       var form = new FormData();
       form.append('file', blob, filename);
-      var r = await fetch('/upload?path=' + encodeURIComponent(destDir), { method: 'POST', body: form });
+      var url = '/upload?path=' + encodeURIComponent(destDir) + (overwrite ? '&overwrite=1' : '');
+      var r = await fetch(url, { method: 'POST', body: form });
       var text = '';
       try { text = await r.text(); } catch (e) {}
       if (!r.ok) throw new Error(text || ('/upload ' + r.status));
@@ -757,6 +816,7 @@
     // WS (быстро) → при «File already exists» берём следующий суффикс;
     // если WS недоступен — HTTP /upload без overwrite, тоже с перебором.
     async function uploadWithUniqueName(destDir, blob, baseName, names, onProgress) {
+      destDir = normalizeDirPath(destDir, DEFAULT_DEST);
       await ensureDir(destDir);
       if (!names) names = await fetchDirNames(destDir);
       var parts = splitEpubName(baseName + '.epub');
@@ -774,12 +834,14 @@
       var wsOK = true;
       var candidate = nextFree();
       for (var guard = 0; guard < 200; guard++) {
+        var wsPartial = false;
         if (wsOK) {
           try {
             await uploadViaWebSocket(blob, candidate, destDir, onProgress);
             return { dest: (destDir === '/' ? '' : destDir) + '/' + candidate, filename: candidate };
           } catch (e) {
             if (isFileExistsError(e)) { candidate = nextFree(); continue; }
+            wsPartial = !!(e && e.partial);
             console.warn('WS upload failed, falling back to HTTP:', e && e.message);
             wsOK = false;
           }
@@ -790,7 +852,22 @@
           if (onProgress) onProgress(1);
           return { dest: destPath, filename: candidate };
         } catch (e2) {
-          if (isFileExistsError(e2)) { candidate = nextFree(); continue; }
+          if (isFileExistsError(e2)) {
+            // Если WS оборвался после частичной передачи, на сервере мог
+            // остаться недописанный файл с этим именем. Перезаписываем его
+            // своим же полным EPUB (не создаём « (2)»); существующие чужие
+            // файлы перезаписаны быть не могут — имя было свободно до WS.
+            if (wsPartial) {
+              try {
+                var destPath2 = await httpUploadNoOverwrite(destDir, blob, candidate, true);
+                if (onProgress) onProgress(1);
+                return { dest: destPath2, filename: candidate };
+              } catch (e3) {
+                if (!isFileExistsError(e3)) throw e3;
+              }
+            }
+            candidate = nextFree(); continue;
+          }
           throw e2;
         }
       }
@@ -961,7 +1038,7 @@
       var ab = await task.read();
       report(0.15, L('stage_unpacking'));
       var fb2Buf = isZip(task.name) ? await fileFromZip(ab, task.name) : ab;
-      if (skipExisting && nameMode !== 'source') {
+      if (skipExisting && nameMode !== 'source' && reservedNames && reservedNames.size > 0) {
         try {
           var insp = window.FB2.inspect ? window.FB2.inspect(fb2Buf) : null;
           var preBase = '';
@@ -987,6 +1064,10 @@
         report(0.48, L('stage_optimizing'));
         try {
           var set = optSettings || defaultOptSettings();
+          if (set.device && set.device !== 'auto') {
+            var manualDev = normalizeDeviceKey(set.device);
+            if (manualDev) detectedDevice = manualDev;
+          }
           await ensureOptimizer();
           applyOptimizerSettings(set); // профиль/размеры для расчёта состояний
           if (set.imageMode && set.imageMode !== 'none') {
@@ -1062,7 +1143,7 @@
     // Действие для внешней автоматизации (рез-т < 192 байт JSON).
     api.registerAction('convert', async function (args) {
       if (!args || !args.path) throw new Error('missing args.path');
-      var destDir = args.dest ? String(args.dest) : DEFAULT_DEST;
+      var destDir = normalizeDirPath(args.dest, DEFAULT_DEST);
       var optimize = args.optimize === true || args.optimize === 1;
       var nameMode = (args.nameMode === 'title' || args.nameMode === 'source' || args.nameMode === 'title-author')
         ? args.nameMode
@@ -1145,7 +1226,7 @@
         '.fb2x button.fb2x-btn:disabled { opacity: .55; }',
         '.fb2x button.fb2x-btn-secondary { background: transparent; color: var(--font-color, #2c3e50); border-color: var(--control-border, #b9c6d8); }',
         '.fb2x button.fb2x-btn-ghost { background: transparent; color: var(--muted-color, #555); border-color: transparent; padding: 8px 10px; }',
-        '.fb2x .fb2x-status { white-space: pre-line; }',
+        '.fb2x .fb2x-status { white-space: pre-line; color: var(--font-color, #2c3e50); }',
         '.fb2x .fb2x-status.fb2x-warn { color: var(--warning-text, #78561d); }',
         '.fb2x .fb2x-summary { font-size: 13px; color: var(--muted-color, #555); margin-top: 2px; }',
         '.fb2x .fb2x-sticky { position: sticky; bottom: 0; background: var(--card-bg, #fff); padding: 6px 0; z-index: 2; border-top: 1px solid var(--border-color, #ddd); }',
@@ -1163,7 +1244,6 @@
         '.fb2x .fb2x-res-warn { color: var(--warning-text, #78561d); }',
         '.fb2x .fb2x-result-list { margin: 4px 0 8px; }',
         '.fb2x .fb2x-muted { font-size: 14px; color: var(--muted-color, #555); }',
-        '.fb2x .fb2x-status { color: var(--font-color, #2c3e50); }',
         '.fb2x .fb2x-status.fb2x-error { color: var(--danger-color, #c0392b); }',
         '.fb2x .fb2x-icon-btn { min-width: 44px; min-height: 44px; padding: 0 10px; font-size: 20px; line-height: 1; border: 0; background: transparent; color: var(--muted-color, #555); cursor: pointer; }',
         '.fb2x progress { width: 100%; }',
@@ -1216,7 +1296,6 @@
         }
         container.replaceChildren();
         uiButtons.length = 0;
-        i18nEls.length = 0;
         loadDeviceStatus().then(function () { buildCard(container, api); });
       };
       var langWrap = document.createElement('span');
@@ -1472,11 +1551,11 @@
 
       function syncOptControls() {
         var disabled = !optCheck.checked;
-        var secs = optPanel.querySelectorAll('.fb2x-sec');
+        var secs = optPanel.querySelectorAll('.fb2x-opt-only');
         for (var j = 0; j < secs.length; j++) {
           secs[j].classList.toggle('fb2x-disabled', disabled);
         }
-        var controls = optPanel.querySelectorAll('input, select, button');
+        var controls = optPanel.querySelectorAll('.fb2x-opt-only input, .fb2x-opt-only select, .fb2x-opt-only button');
         for (var i = 0; i < controls.length; i++) {
           controls[i].disabled = disabled;
         }
@@ -1486,7 +1565,7 @@
 
       function makeSection(title) {
         var sec = document.createElement('div');
-        sec.className = 'fb2x-sec';
+        sec.className = 'fb2x-sec fb2x-opt-only';
         var t = document.createElement('div');
         t.className = 'fb2x-sec-title';
         t.textContent = title;
@@ -1512,7 +1591,7 @@
 
       // Пресеты (в «Дополнительно» больше 5 параметров)
       var presetsSec = document.createElement('div');
-      presetsSec.className = 'fb2x-sec';
+      presetsSec.className = 'fb2x-sec fb2x-opt-only';
       var presetsTitle = document.createElement('div');
       presetsTitle.className = 'fb2x-sec-title';
       bindText(presetsTitle, 'presets_label');
@@ -1621,7 +1700,7 @@
       bookSec.appendChild(splitHint);
 
       function syncSplitControls() {
-        var off = !splitCheck.checked || !optCheck.checked;
+        var off = !splitCheck.checked;
         splitSizeSel.disabled = off;
         splitSub.classList.toggle('fb2x-disabled', off);
       }
@@ -1642,7 +1721,7 @@
       qSec.appendChild(wrapSelect(qSel));
 
       // Экран ридера: Авто + Другое устройство…
-      var DEVICE_ORDER = ['X4', 'X3', 'xteink_x4_pro', 'xteink_x4_classic', 'sticky', 'metalio_eink4',
+      var DEVICE_ORDER = ['X4', 'X3', 'xteink_x3_uc8279', 'xteink_x4_pro', 'xteink_x4_classic', 'sticky', 'metalio_eink4',
         'metalio_eink4_plus', 'eego_a4', 'picco', 'ws397', 'onepage', 'm5stack_paper_mono', 'lilygo_t5s3',
         'm5paper_v11', 'm5paper_s3', 'silkscreen', 'seeed_e1001', 'murphy_m4', 'murphy_m3', 'm5stack_papercolor'];
       var devSec = makeSection(L('opt_device'));
@@ -1777,12 +1856,13 @@
           qSel.value = '45';
           cropCheck.checked = true;
           oSel.value = '15';
+          setImageMode('landscape-rotate');
         } else {
           qSel.value = '85';
           cropCheck.checked = false;
           oSel.value = '5';
+          setImageMode('none');
         }
-        setImageMode('landscape-rotate');
         syncRotationVisibility();
         persistState();
       }
@@ -1795,24 +1875,22 @@
           device: (devSel.value === 'other') ? (devOtherSel.value || 'auto') : 'auto',
           handedness: hand ? hand.value : 'right',
           overlap: Number(oSel.value) || 5,
-          grayscale: true,
           autoCrop: cropCheck.checked,
           imageMode: mode ? mode.value : 'none'
         };
       }
 
       function readFeatureOptions() {
-        var enabled = !!optCheck.checked;
         return {
-          skipExisting: enabled ? !!skipCheck.checked : false,
-          splitLargeChapters: enabled ? !!splitCheck.checked : false,
+          skipExisting: !!skipCheck.checked,
+          splitLargeChapters: !!splitCheck.checked,
           maxChapterKb: Number(splitSizeSel.value) || 100
         };
       }
 
       function updateExtraSummary() {
         var nm = (nameSel.options[nameSel.selectedIndex] && nameSel.options[nameSel.selectedIndex].textContent) || '';
-        var dst = (destInput.value || '').trim() || DEFAULT_DEST;
+        var dst = normalizeDirPath(destInput.value, DEFAULT_DEST);
         var text = L('extra_summary_fmt', { dest: dst, name: nm });
         var modeEl = optPanel.querySelector('input[name="fb2-imgmode"]:checked');
         var mode = modeEl ? modeEl.value : 'none';
@@ -1826,8 +1904,8 @@
 
       function captureStateFromDom() {
         uiState.remember = !!rememberCheck.checked;
-        uiState.dest = (destInput.value.trim() || DEFAULT_DEST);
-        uiState.folder = (folderInput.value.trim() || DEFAULT_DEST);
+        uiState.dest = normalizeDirPath(destInput.value, DEFAULT_DEST);
+        uiState.folder = normalizeDirPath(folderInput.value, DEFAULT_DEST);
         uiState.nameMode = nameSel.value || 'title-author';
         uiState.optimize = !!optCheck.checked;
         uiState.optOpen = !!optDetails.open;
@@ -1857,7 +1935,7 @@
       // --- Главная кнопка конвертации ---
       var localBtn = makeButton(L('convert_upload'), function () {
         if (!localFiles.length) return;
-        var dest = (destInput.value.trim() || DEFAULT_DEST).replace(/\/+$/, '') || '/';
+        var dest = normalizeDirPath(destInput.value, DEFAULT_DEST);
         var tasks = localFiles.map(function (item) {
           return { name: item.name, read: function () { return item.file.arrayBuffer(); } };
         });
@@ -1911,7 +1989,7 @@
       sec2.appendChild(deviceList);
 
       var convertAllBtn = makeButton(L('convert_all'), function () {
-        var folder = (folderInput.value.trim() || DEFAULT_DEST).replace(/\/+$/, '') || '/';
+        var folder = normalizeDirPath(folderInput.value, DEFAULT_DEST);
         var files = currentDeviceFiles.slice();
         if (!files.length) return;
         var tasks = files.map(function (f) {
@@ -1937,7 +2015,7 @@
       async function renderList() {
         deviceList.replaceChildren();
         try {
-          var folder = (folderInput.value.trim() || '/').replace(/\/+$/, '') || '/';
+          var folder = normalizeDirPath(folderInput.value, DEFAULT_DEST);
           folderInput.value = folder;
           currentDeviceFiles = await listFb2(folder);
           h3b.textContent = currentDeviceFiles.length
@@ -1965,6 +2043,9 @@
             deviceList.appendChild(el);
           });
         } catch (e) {
+          currentDeviceFiles = [];
+          h3b.textContent = L('sec2');
+          convertAllBtn.disabled = true;
           setStatus(L('err', { msg: (e && e.message) || e }), true);
         }
       }
@@ -1988,13 +2069,16 @@
         };
         var ok = 0, skipped = 0, failedCount = 0;
         var results = [];
+        // Снимок оптимизаторных настроек на весь батч: изменения в UI во
+        // время обработки не влияют на уже запущенные книги.
+        var optSnapshot = readOptSettings();
         for (var i = 0; i < tasks.length; i++) {
           var t = tasks[i];
           try {
             setProgress(i / tasks.length, L('batch_line', { i: i + 1, n: tasks.length, name: t.name, stage: L('stage_reading') }));
             var result = await processTask(t, destDir, optimize, function (frac, stage) {
               setProgress((i + frac) / tasks.length, L('batch_line', { i: i + 1, n: tasks.length, name: t.name, stage: stage }));
-            }, readOptSettings(), naming, convertOptions);
+            }, cloneOptSettings(optSnapshot), naming, convertOptions);
             if (result && result.skipped) {
               skipped++;
               results.push({ kind: 'skip', text: t.name + ' — ' + L('stage_skipped') });

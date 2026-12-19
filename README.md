@@ -133,18 +133,20 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
 6. **Read/write via standard same-origin web-server endpoints**
    (`/api/files`, `/download`, `/upload`, `/mkdir`), not `api.writeFile`
    (256 KB limit). Book size is unlimited: EPUB is built in the browser and
-   written via `POST /upload` to `/books` (created via `POST /mkdir`); the
-   plugin never sends `overwrite=1`. Batches run sequentially with a progress
-   bar `(i/N) name — stage`.
+   written via `POST /upload` to `/books` (created via `POST /mkdir`); existing
+   files are never overwritten, except retrying the plugin's own incomplete
+   WebSocket upload (to avoid creating a duplicate ` (2)` copy). Batches run
+   sequentially with a progress bar `(i/N) name — stage`.
 
 7. **Upload to SD via WebSocket (port 81) with HTTP fallback.**
    On X4 (ESP32-C3) HTTP upload is slow, and the built-in File Manager uploads
    over WS (port 81, protocol `START:name:size:folder → READY → 4 KB chunks →
    DONE/ERROR`). The plugin uses this fast path for new files; if the file
    name is already taken, the next ` (2)`, ` (3)`… suffix is tried; if WS is
-   unavailable, it automatically falls back to `POST /upload?path=…` (without
-   overwrite) with the same suffix retry on "File already exists". Upload
-   progress feeds the shared progress bar.
+   unavailable (or silent for 15 s), it automatically falls back to
+   `POST /upload?path=…` with the same suffix retry on "File already exists";
+   `overwrite=1` is used only to replace the plugin's own incomplete WS upload.
+   Upload progress feeds the shared progress bar.
 
 8. **Optimizer settings same as File Manager.** The main screen has the drop
    zone, the "Optimize for the reader screen (recommended)" toggle and the
@@ -155,10 +157,13 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
    "Other device…"), large-image mode (As is / Split horizontally / Split
    vertically / Rotate and fit / Auto (smart)), image rotation (CW/CCW, shown
    only when the selected mode actually rotates images), auto-crop margins
-   and split overlap (5/10/15 %, shown only in split modes). The "When
-   converting" group (skip existing, split chapters, part size) is disabled when
-   optimization is off; reading
-   options only come from enabled controls. True-grayscale is always on (as
+   and split overlap (5/10/15 %, shown only in split modes). When optimization
+   is off, only optimizer sections (presets, quality, screen, mode, crop,
+   overlap) are disabled: "Save to:", "File name on the reader:" and the "When
+   converting" group (skip existing, split chapters, part size) stay active.
+   Preset "For the reader" leaves image mode "As is"; "Economy" enables
+   "Auto — best fit". Reading options do not depend on the optimization
+   checkbox. True-grayscale is always on (as
    in File Manager for e-ink). Image modes follow File Manager eligibility
    rules: H-Split only for landscapes with width ≥ MAX_HEIGHT that don't fit
    the screen, V-Split for height ≥ MAX_HEIGHT, Rotate for landscapes that
@@ -174,8 +179,10 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
     PaperColor — with their screen sizes and PSRAM/embedded-font flags
     (`DEVICE_EMBEDDED_FONTS` for the optimizer). The Target device list has
     all models; "Auto" takes the device from `/api/status`. An unknown device
-    is never guessed as X4: optimization is disabled with a clear error in the
-    status, while conversion without optimization keeps working.
+    is never guessed as X4: the user can pick the screen manually under
+    "Other device…" (manual selection works even when `device` is unknown or
+    `/api/status` fails), otherwise optimization is disabled with a clear
+    warning in the status while conversion without optimization keeps working.
 
 9. **RU/EN localization.** All UI strings live in the `STRINGS` dictionary
    (`plugin.js`), with a compact Auto / Русский / English selector in the card
@@ -253,7 +260,7 @@ Plugin Hub: the repository follows the automatic-discovery contract — public
 repo, GitHub topic `crosspoint-plugin`, exactly one direct-child
 `<plugin-id>.crosspoint-plugin/` payload folder whose stem matches
 `manifest.json -> name`, explicit `files`, and a non-draft, non-prerelease
-Release whose tag matches the manifest version (`v0.9.3`). Plugin Hub reads
+Release whose tag matches the manifest version (`v0.9.4`). Plugin Hub reads
 the payload from the Release tag, so publish a new version + Release for every
 runtime change.
 
