@@ -614,11 +614,14 @@
 
   // Сериализация секции в главу (без заголовка верхнего уровня внутри —
   // заголовок вернём отдельно как название главы).
-  Serializer.prototype.sectionBody = function (section) {
+  Serializer.prototype.sectionBody = function (section, opts) {
+    var skipTitle = !(opts && opts.keepTitle);
     var out = '';
     for (var c = section.firstChild; c; c = c.nextSibling) {
       if (c.nodeType !== 1) continue;
-      if (c.localName === 'title') continue; // заголовок главы уже выведен в wrapChapter
+      if (c.localName === 'title') {
+        if (skipTitle) continue; // заголовок главы уже выведен в wrapChapter
+      }
       out += this.block(c, 1);
     }
     if (section.localName === 'section') {
@@ -904,11 +907,57 @@
       return '';
     }
 
+    function ownHeading(sec) {
+      var t = directChild(sec, 'title');
+      if (!t) return '';
+      return deepText(t).replace(/\s+/g, ' ').trim();
+    }
+
+    function ensureSectionId(sec, assignAuto) {
+      var sid = attr(sec, 'id');
+      if (sid) return serializer.nodeId(sec, sid);
+      if (assignAuto) return serializer.nextAutoId();
+      return '';
+    }
+
+    // Рендер содержимого секции (без её заголовка): вложенные <section> с
+    // заголовком становятся отдельными главами (preorder), а без заголовка —
+    // остаются в текущей главе в обёртке fb2-section.
+    function renderSectionContent(container, domLevel, chapterDepth) {
+      var out = '';
+      for (var c = container.firstChild; c; c = c.nextSibling) {
+        if (c.nodeType !== 1) continue;
+        if (c.localName === 'title') continue; // заголовок главы выводит wrapChapter
+        if (c.localName === 'section') {
+          if (ownHeading(c)) {
+            buildSectionChapter(c, chapterDepth + 1, '');
+          } else {
+            var sid = ensureSectionId(c, true);
+            var inner = renderSectionContent(c, domLevel + 1, chapterDepth);
+            if (sid) out += '<div class="fb2-section" id="' + escapeXml(sid) + '">' + inner + '</div>';
+            else out += inner;
+          }
+          continue;
+        }
+        out += serializer.block(c, domLevel);
+      }
+      return out;
+    }
+
+    function buildSectionChapter(sec, depth, fallbackTitle) {
+      var title = ownHeading(sec) || fallbackTitle || '';
+      var sid = ensureSectionId(sec, depth > 0);
+      var ch = { title: title, html: '', depth: depth, notes: false, annotation: false };
+      chapters.push(ch);
+      var body = renderSectionContent(sec, 1, depth);
+      if (sid) ch.html = '<div class="fb2-section" id="' + escapeXml(sid) + '">' + body + '</div>';
+      else ch.html = body;
+      return ch;
+    }
+
     function renderChapterHtml(node, collectToc) {
       serializer.tocEntries = [];
       serializer.sectionNesting = 0;
-      // Вложенное оглавление собираем всегда для основных глав и подглав,
-      // независимо от дробления на файлы.
       serializer.tocEnabled = !!collectToc;
       var html = serializer.sectionBody(node);
       var entries = serializer.tocEntries || [];
@@ -918,17 +967,16 @@
     }
 
     function pushBodySections(body, baseTitle, startIndex) {
-      var n = 0;
       var sections = directChildren(body, 'section');
       if (!sections.length) {
         var r0 = renderChapterHtml(body, false);
-        chapters.push({ title: baseTitle || '', html: r0.html, tocEntries: r0.tocEntries });
+        chapters.push({ title: baseTitle || '', html: r0.html, depth: 0, notes: false, annotation: false });
         return 1;
       }
+      var n = 0;
       sections.forEach(function (sec, i) {
-        var title = headingOf(sec) || (baseTitle || ('Глава ' + (startIndex + i + 1)));
-        var r = renderChapterHtml(sec, true);
-        chapters.push({ title: title, html: r.html, tocEntries: r.tocEntries });
+        var fallback = baseTitle || ('Глава ' + (startIndex + i + 1));
+        buildSectionChapter(sec, 0, fallback);
         n++;
       });
       return n;
@@ -946,7 +994,7 @@
         ? (notesRu ? 'Комментарии' : 'Comments')
         : (nm === 'footnotes' ? (notesRu ? 'Примечания' : 'Footnotes') : (notesRu ? 'Примечания' : 'Notes'));
       var label = headingOf(body) || fallbackLabel;
-      chapters.push({ title: label, html: serializer.sectionBody(body), notes: true });
+      chapters.push({ title: label, html: serializer.sectionBody(body), depth: 0, notes: true });
       idx++;
     });
     serializer.inNotes = false;
@@ -955,7 +1003,7 @@
     if (!chapters.length) {
       var whole = doc.documentElement;
       var rw = renderChapterHtml(whole, false);
-      chapters.push({ title: (meta.title || 'Book').trim(), html: rw.html, tocEntries: rw.tocEntries });
+      chapters.push({ title: (meta.title || 'Book').trim(), html: rw.html, depth: 0, notes: false });
     }
 
     // Аннотация (<annotation>) — отдельной главой в начале книги.
@@ -969,7 +1017,7 @@
       }
       if (annHtml) {
         var annTitle = /^ru/i.test(meta.lang) ? 'Аннотация' : 'Annotation';
-        chapters.unshift({ title: annTitle, html: annHtml, annotation: true });
+        chapters.unshift({ title: annTitle, html: annHtml, depth: 0, annotation: true });
       }
     }
 
@@ -1015,22 +1063,21 @@
       });
     });
 
-    // --- Вложенное оглавление (при включённой опции) --------------------
-    function chapterTocNode(ch) {
-      var node = { title: ch.title, src: ch.file, children: [] };
-      var entries = ch.tocEntries || [];
-      var stack = [{ depth: 0, node: node }];
-      entries.forEach(function (e) {
-        if (!e || !e.title) return;
-        var file = idToFile[e.id] || ch.file;
-        var child = { title: e.title, src: file + '#' + e.id, children: [] };
-        while (stack.length > 1 && stack[stack.length - 1].depth >= e.depth) stack.pop();
-        stack[stack.length - 1].node.children.push(child);
-        stack.push({ depth: e.depth, node: child });
+    // --- Вложенное оглавление: каждый пункт = отдельная глава/подглава ---
+    function buildTocTree() {
+      var roots = [], stack = [];
+      chapters.forEach(function (ch) {
+        if (!ch.title) return;
+        var node = { title: ch.title, src: ch.file, children: [] };
+        var depth = ch.depth || 0;
+        while (stack.length && stack[stack.length - 1].depth >= depth) stack.pop();
+        if (stack.length) stack[stack.length - 1].node.children.push(node);
+        else roots.push(node);
+        stack.push({ depth: depth, node: node });
       });
-      return node;
+      return roots;
     }
-    var tocNodes = chapters.map(chapterTocNode);
+    var tocNodes = buildTocTree();
 
     // --- Запись глав ----------------------------------------------------
     var manifest = [{ id: 'css', href: 'styles.css', mediaType: 'text/css' }];

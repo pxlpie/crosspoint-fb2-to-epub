@@ -17,7 +17,7 @@ let zip=await JSZip.loadAsync(await res.blob.arrayBuffer());
 let names=Object.keys(zip.files);
 let chaps=names.filter(n=>/^OEBPS\/chapter-\d+\.xhtml$/.test(n)).sort();
 console.log('default chapters:', chaps.join(', '));
-ok(chaps.length===3,'default: main + comments + footnotes chapters (no split): '+chaps.length);
+ok(chaps.length===5,'default: main + 2 subchapters + comments + footnotes chapters (no split): '+chaps.length);
 let main=''; for(const n of chaps){ const t=await zip.file(n).async('string'); if(/Глава 1/.test(t)) main=t; }
 ok(!/<hr\/>/.test(main),'empty-line no longer renders <hr/>');
 ok(/<p class="empty-line">&#160;<\/p>/.test(main),'empty-line renders nbsp paragraph');
@@ -35,8 +35,12 @@ ok(/Комментарии/.test(await zip.file('OEBPS/nav.xhtml').async('string
 let defaultNav=await zip.file('OEBPS/nav.xhtml').async('string');
 let defaultNavLinks=[...defaultNav.matchAll(/<a href="([^"]+)"/g)].map(m=>m[1]);
 ok(/Подглава 1/.test(defaultNav) && /Подглава без id/.test(defaultNav),'default TOC includes nested subsections (always)');
-ok(/#sub1/.test(defaultNav) && /#fb2-toc-sec-1/.test(defaultNav),'default TOC anchors nested sections (existing id + auto id)');
-ok(/<div class="fb2-section" id="sub1">/.test(main) && /<div class="fb2-section" id="fb2-toc-sec-1">/.test(main),'default chapters have fb2-section wrappers and auto ids without split');
+ok(/<a href="chapter-\d+\.xhtml">Подглава 1<\/a>/.test(defaultNav) && /<a href="chapter-\d+\.xhtml">Подглава без id<\/a>/.test(defaultNav),'subchapters are separate TOC targets/files');
+let allDefaultChaps={}; for(const n of chaps) allDefaultChaps[n]=await zip.file(n).async('string');
+ok(/<h1>Подглава 1<\/h1>/.test(allDefaultChaps[chaps[1]]) && /id="sub1"/.test(allDefaultChaps[chaps[1]]),'subchapter 1 is its own XHTML with h1 title and anchor');
+ok(/<h1>Подглава без id<\/h1>/.test(allDefaultChaps[chaps[2]]) && /id="fb2-toc-sec-1"/.test(allDefaultChaps[chaps[2]]),'untitled-id subchapter gets its own XHTML and auto id');
+ok(!/#sub1/.test(defaultNav) && !/#fb2-toc-sec-1/.test(defaultNav),'TOC points to subchapter files directly (no anchors)');
+ok(/<div class="fb2-section" id="s1">/.test(main),'main chapter keeps fb2-section wrapper with id');
 
 // split option tiny limit
 const res2=await sb.FB2.convert(buf,{splitLargeChapters:true,maxChapterKb:1});
@@ -54,7 +58,7 @@ let splitMainAll=''; for(const n of chaps){ splitMainAll += await zip.file(n).as
 ok((splitMainAll.match(/Подглава 1/g)||[]).length>=1 && (splitMainAll.match(/<h1>Глава 1<\/h1>/g)||[]).length===1,'chapter and subchapter headings are kept once after split');
 const ncx=await zip.file('OEBPS/toc.ncx').async('string');
 ok(/<navPoint[^>]*>[\s\S]*<content src="chapter-\d+\.xhtml"[^>]*\/>[\s\S]*<navPoint/.test(ncx),'ncx nested navPoints');
-ok(/#sub1/.test(nav) && /#sub1/.test(ncx),'nested TOC anchors to sub1');
+ok(/<a href="chapter-\d+\.xhtml">Подглава 1<\/a>/.test(nav) && /Подглава 1/.test(ncx),'nested TOC entries target subchapter files');
 let allXhtml=[]; for(const n of names.filter(n=>/^OEBPS\/.*\.xhtml$/.test(n))) allXhtml.push([n, await zip.file(n).async('string')]);
 let xmlErr=0; for(const [n,t] of allXhtml){ if(/parsererror/.test(t)||!/<\/html>\s*$/.test(t)) { xmlErr++; console.log('bad xhtml',n); } }
 ok(xmlErr===0,'all split xhtml look well-formed');

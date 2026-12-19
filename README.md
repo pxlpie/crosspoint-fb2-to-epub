@@ -89,19 +89,22 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
      `comments` and `footnotes` each become a separate notes chapter (with
      `id="notes"`), note sections get `note-section` styling plus a
      `↩` backlink (`<p class="note-backlink">`) to the source link (calibre-style);
-   - **table of contents and chapter splitting**:
-     all chapters and nested `<section>` subsections of any depth always go
-     into `nav.xhtml`/`toc.ncx` with their hierarchy and `#id` anchors
-     (missing ids are generated; a subsection without `<title>` gets no TOC
-     entry, notes/comments stay out of the TOC);
+   - **table of contents and separate subsection XHTML**:
+     every chapter and every nested `<section>` with a `<title>` at any depth
+     becomes its own `chapter-N.xhtml` file with its own `<h1>` and its own
+     `nav.xhtml`/`toc.ncx` entry (hierarchy preserved; missing ids are
+     generated; a nested section without `<title>` stays inside its parent
+     chapter and gets no TOC entry; notes/comments stay out of the TOC). TOC
+     entries link directly to chapter files (no anchors), so CrossPoint
+     resolves the toolbar chapter title per spine file and shows the subchapter
+     name, not only the book/part name;
      the single optional setting in "When converting" —
      `Split large leaf chapters (for slow books)` (default off) — is
-     independent of the TOC: it splits large chapters at block boundaries into
-     30 / 100 / 350 KB parts (paragraphs, poems, tables and images are never
-     broken), each part is a separate `chapter-N.xhtml` spine item, and parts
-     add no TOC entries; nested TOC anchors point to the part containing their
-     `id`, cross-part links and footnote backlinks are remapped (note that in
-     CrossPoint every TOC anchor starts a new page);
+     independent of the TOC and additionally cuts large chapters at block
+     boundaries into 30 / 100 / 350 KB parts (paragraphs, poems, tables and
+     images are never broken), each part is a separate `chapter-N.xhtml` spine
+     item and adds no TOC entries; parts after the first inherit the chapter's
+     TOC title; cross-part links and footnote backlinks are remapped;
      `Don't convert again if the file already exists` (default on) checks the
      target name via FB2 metadata before converting/uploading;
    - **faithful FB2 blocks**: `<empty-line/>` → empty paragraph
@@ -254,10 +257,9 @@ The package installs to any discovery root (`/.crosspoint/plugins/fb2-to-epub/`,
 - Footnotes work where the FB2 has correct `id` anchors; notes bodies
   `notes`, `comments` and `footnotes` are supported. Complex styles and
   attachments are handled on an as-needed basis.
-- Every TOC anchor (including nested subsections) is treated as a chapter
-  boundary by CrossPoint and starts a new page, even without splitting.
-- With "Split large leaf chapters (for slow books)" enabled, every split part is
-  a separate spine item and also starts a new page.
+- Every chapter/subchapter file and every split part is a separate spine item,
+  so CrossPoint starts it on a new page. A parent section that has only a title
+  and subsections keeps its own title page file with its heading.
 
 ## Installation
 
@@ -271,7 +273,7 @@ Plugin Hub: the repository follows the automatic-discovery contract — public
 repo, GitHub topic `crosspoint-plugin`, exactly one direct-child
 `<plugin-id>.crosspoint-plugin/` payload folder whose stem matches
 `manifest.json -> name`, explicit `files`, and a non-draft, non-prerelease
-Release whose tag matches the manifest version (`v0.9.6`). Plugin Hub reads
+Release whose tag matches the manifest version (`v0.9.7`). Plugin Hub reads
 the payload from the Release tag, so publish a new version + Release for every
 runtime change.
 
@@ -291,8 +293,9 @@ node --check fb2-to-epub.crosspoint-plugin/fb2.js
 `npm test` (or `node tests/run-all.mjs`) runs 17 Node test files (deps:
 `jszip`, `@xmldom/xmldom`, `iconv-lite`): annotation, styles, `cover.xhtml`,
 spine/guide, footnotes (notes/comments/footnotes), images, tables, poems,
-epigraph/cite nesting, `empty-line`, full nested TOC without splitting, optional
-leaf-block chapter splitting independent of the TOC, skip-existing metadata
+epigraph/cite nesting, `empty-line`, full nested TOC and separate subsection
+XHTML without splitting, optional leaf-block chapter splitting independent of
+the TOC, skip-existing metadata
 check, optimizer fallback, state/localStorage, P2 edge cases, job API,
 manifest `files` check, the review regression suite, the heavy-book test
 (`andzhej_sapkovskij-bashnya_lastochki-61f1af9139c99.fb2.zip`) and the

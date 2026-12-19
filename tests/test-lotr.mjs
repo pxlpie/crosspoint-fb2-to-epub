@@ -60,11 +60,13 @@ async function analyze(abRes, label) {
     }
   }
   // TOC src files/anchors resolve (including nested entries pointing into split parts)
-  let badToc = 0;
+  let badToc = 0, tocWithAnchor = 0;
+  const tocFiles = new Set();
   for (const link of navLinks) {
     let file = 'OEBPS/' + link, frag = '';
-    if (link.includes('#')) { const p = link.split('#'); file = 'OEBPS/' + p[0]; frag = p[1]; }
+    if (link.includes('#')) { const p = link.split('#'); file = 'OEBPS/' + p[0]; frag = p[1]; tocWithAnchor++; }
     if (!zip.files[file]) { badToc++; continue; }
+    tocFiles.add(file);
     if (frag && (!idsByFile[file] || !idsByFile[file].has(frag))) badToc++;
   }
   const allCh = chapters.map(n => docs[n]).join('\n');
@@ -73,20 +75,21 @@ async function analyze(abRes, label) {
   let maxPart = 0;
   for (const n of chapters) maxPart = Math.max(maxPart, (await zip.file(n).async('uint8array')).length);
   console.log(label + ': xhtml=' + xhtml.length + ' chapters=' + chapters.length + ' nav=' + navLinks.length + ' ncx=' + navPoints + ' autoIds=' + autoIds + ' headings=' + headings.length + ' maxPartKB=' + Math.round(maxPart / 1024));
-  return { xhtml: xhtml.length, chapters: chapters.length, navLinks: navLinks.length, navPoints, xmlErr, dupIds, broken, badToc, headings, autoIds, maxPart };
+  return { xhtml: xhtml.length, chapters: chapters.length, navLinks: navLinks.length, navPoints, xmlErr, dupIds, broken, badToc, tocWithAnchor, tocFiles: tocFiles.size, headings, autoIds, maxPart };
 }
 
 const rDefault = await sb.FB2.convert(ab);
 const d = await analyze(await rDefault.blob.arrayBuffer(), 'default');
-ok(d.xhtml === 12 && d.chapters === 10, 'LOTR default: 10 chapter files + cover/nav = 12 XHTML');
+ok(d.xhtml === 78 && d.chapters === 76, 'LOTR default: 76 chapter/subchapter files + cover/nav = 78 XHTML');
 ok(d.navLinks === 76 && d.navPoints === 76, 'LOTR default: full nested TOC 76 entries in nav/ncx');
+ok(d.tocWithAnchor === 0 && d.tocFiles === d.chapters, 'LOTR default: each chapter/subchapter is its own TOC target file (no anchors)');
 ok(d.autoIds === 66, 'LOTR default: 66 nested sections get auto ids without split');
 ok(/<li><a href="chapter-\d+\.xhtml">ПРОЛОГ<\/a>\s*<ol>/.test(await (await JSZip.loadAsync(await rDefault.blob.arrayBuffer())).file('OEBPS/nav.xhtml').async('string')), 'LOTR default: nested TOC has second level');
 ok(d.xmlErr === 0 && d.dupIds === 0 && d.broken === 0 && d.badToc === 0, 'LOTR default: XHTML valid, ids unique, links/anchors and TOC targets resolve');
 
 const r100 = await sb.FB2.convert(ab, { splitLargeChapters: true, maxChapterKb: 100 });
 const s100 = await analyze(await r100.blob.arrayBuffer(), 'split100');
-ok(s100.xhtml === 58 && s100.chapters === 56, 'LOTR split100: 58 XHTML (56 chapter parts + cover/nav)');
+ok(s100.xhtml === 82 && s100.chapters === 80, 'LOTR split100: 82 XHTML (80 chapter parts + cover/nav)');
 ok(s100.navLinks === 76 && s100.navPoints === 76, 'LOTR split100: TOC unchanged (76), parts not added');
 ok(s100.maxPart <= 100 * 1024 + 4096, 'LOTR split100: max part <= 100 KB + 4 KB (' + s100.maxPart + ')');
 ok(s100.xmlErr === 0 && s100.dupIds === 0 && s100.broken === 0 && s100.badToc === 0, 'LOTR split100: XHTML valid, no duplicate ids, all links/anchors/TOC resolve');
@@ -95,7 +98,7 @@ ok(s100.autoIds === 66, 'LOTR split100: 66 nested section anchors kept');
 
 const r30 = await sb.FB2.convert(ab, { splitLargeChapters: true, maxChapterKb: 30 });
 const s30 = await analyze(await r30.blob.arrayBuffer(), 'split30');
-ok(s30.xhtml === 172 && s30.chapters === 170, 'LOTR split30: 172 XHTML (170 chapter parts + cover/nav)');
+ok(s30.xhtml === 181 && s30.chapters === 179, 'LOTR split30: 181 XHTML (179 chapter parts + cover/nav)');
 ok(s30.navLinks === 76 && s30.navPoints === 76, 'LOTR split30: TOC unchanged (76), parts not added');
 ok(s30.maxPart <= 30 * 1024 + 4096, 'LOTR split30: max part <= 30 KB + 4 KB (' + s30.maxPart + ')');
 ok(s30.xmlErr === 0 && s30.dupIds === 0 && s30.broken === 0 && s30.badToc === 0, 'LOTR split30: XHTML valid, no duplicate ids, all links/anchors/TOC resolve');
