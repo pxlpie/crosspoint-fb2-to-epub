@@ -24,8 +24,12 @@ card. The firmware is never modified.
 - Three file-name options: “Title — Author”, title only, or same as the source
   file.
 - Full nested table of contents: every chapter and titled subsection is a
-  separate page and TOC entry. Large chapters can optionally be split — the TOC
-  stays the same.
+  separate page and TOC entry. Untitled front matter (imprint, epigraph) stays
+  in the book without fake “Chapter 1/2” entries; part titles (“BOOK I”) are
+  shown as a kicker above the first chapter, without empty pages. Large
+  chapters can optionally be split — the TOC stays the same.
+- Handles chapter titles drawn as images: the image is used as the heading
+  instead of duplicating it with text.
 - Handles footnotes and notes (`notes`, `comments`, `footnotes`), with `↩`
   backlinks.
 - Russian and English interface.
@@ -40,7 +44,8 @@ card. The firmware is never modified.
    “Convert all”.
 5. Optionally enable “Optimize for the reader screen”. Other settings are in
    “Optimization settings” (with “For the reader” and “Economy” presets).
-6. Keep the page open while conversion runs.
+6. Progress (bar and stage) appears under the button you pressed; the result
+   stays there when done. Keep the page open while conversion runs.
 
 Original files stay untouched on the reader.
 
@@ -78,9 +83,9 @@ updates are there too.
 - Dependencies come from the firmware: `/js/jszip.min.js`, `/js/epub-optimizer.js`.
   No external services or network, fully offline.
 - Files are read and written via same-origin endpoints `/api/files`,
-  `/download`, `/upload`, `/mkdir`. Existing files are never overwritten
-  (except resuming/replacing its own incomplete upload). Upload goes over
-  WebSocket (port 81) with an HTTP fallback.
+  `/download`, `/upload`, `/mkdir`. Existing files are never overwritten.
+  Upload goes over WebSocket (port 81) with an HTTP fallback (HTTPS pages and
+  partial-upload collisions go straight to HTTP with a new name).
 - Package: `manifest.json` (`name: fb2-to-epub`), `plugin.js`, `fb2.js`,
   `README.md`. Installed via Plugin Hub from a GitHub Release; release files
   must match the package contents.

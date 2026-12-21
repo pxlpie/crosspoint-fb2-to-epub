@@ -29,11 +29,20 @@
     if (w) return 'windows-' + w[1];
     var i = /^iso8859(9|1[0-6]|[1-8])$/.exec(x);
     if (i) return 'iso-8859-' + i[1];
-    if (x === 'utf16le' || x === 'utf16be' || x === 'macintosh' || x === 'xmaccyrillic') return x;
+    if (x === 'utf16le') return 'utf-16le';
+    if (x === 'utf16be') return 'utf-16be';
+    if (x === 'xmaccyrillic') return 'x-mac-cyrillic';
+    if (x === 'macintosh') return 'macintosh';
     return raw || 'utf-8';
   }
 
   function sniffEncoding(bytes) {
+    if (bytes.byteLength >= 2) {
+      if (bytes[0] === 0xFF && bytes[1] === 0xFE) return 'utf-16le';
+      if (bytes[0] === 0xFE && bytes[1] === 0xFF) return 'utf-16be';
+      if (bytes.byteLength >= 4 && bytes[0] === 0x3C && bytes[1] === 0) return 'utf-16le';
+      if (bytes.byteLength >= 4 && bytes[0] === 0 && bytes[1] === 0x3C) return 'utf-16be';
+    }
     var n = Math.min(bytes.byteLength, 1024);
     var buf = new Uint8Array(bytes, 0, n);
     var s = '';
@@ -274,6 +283,13 @@
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
+  function normalizeMime(mime) {
+    var m = String(mime || '').trim().toLowerCase();
+    if (!m) return 'image/jpeg';
+    if (m === 'image/jpg') return 'image/jpeg';
+    return m;
+  }
+
   function mimeToExt(mime) {
     mime = String(mime || '').toLowerCase();
     if (mime.indexOf('png') >= 0) return 'png';
@@ -307,19 +323,6 @@
     }
     out = out.trim().replace(/\s+/g, ' ').substring(0, 80).trim().replace(/[._-\s]+$/, '');
     return out || 'book';
-  }
-
-  function uuidv4() {
-    var rnd = new Uint8Array(16);
-    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-      crypto.getRandomValues(rnd);
-    } else {
-      for (var i = 0; i < 16; i++) rnd[i] = Math.floor(Math.random() * 256);
-    }
-    rnd[6] = (rnd[6] & 0x0f) | 0x40;
-    rnd[8] = (rnd[8] & 0x3f) | 0x80;
-    var h = Array.prototype.map.call(rnd, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
-    return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
   }
 
   // ---------------------------------------------------------------------
@@ -414,11 +417,14 @@
           }
         }
         var id = attr(node, 'id');
-        var iattr = id ? ' id="' + escapeXml(this.nodeId(node, id)) + '"' : '';
-        if (!id && noteTarget && !this.inNotes) {
-          var refId = this.makeRefId(noteTarget);
-          iattr = ' id="' + escapeXml(refId) + '"';
-          if (!this.noteRefs.has(noteTarget)) this.noteRefs.set(noteTarget, refId);
+        var mappedOwnId = id ? this.nodeId(node, id) : '';
+        var iattr = id ? ' id="' + escapeXml(mappedOwnId) + '"' : '';
+        if (noteTarget && !this.inNotes) {
+          var refId = id ? mappedOwnId : this.makeRefId(noteTarget);
+          if (!id) iattr = ' id="' + escapeXml(refId) + '"';
+          var refList = this.noteRefs.get(noteTarget);
+          if (!refList) { refList = []; this.noteRefs.set(noteTarget, refList); }
+          if (refList.indexOf(refId) < 0) refList.push(refId);
         }
         return '<a' + iattr + (href ? ' href="' + escapeXml(href) + '"' : '') +
           (cls ? ' class="' + cls + '"' : '') + epubType + '>' +
@@ -541,7 +547,10 @@
 
     switch (tag) {
       case 'title': return '<h' + h + iattr + '>' + this.inline(node) + '</h' + h + '>';
-      case 'subtitle': return '<h' + (h + 1) + iattr + '>' + this.inline(node) + '</h' + (h + 1) + '>';
+      case 'subtitle': {
+        var sh = level <= 1 ? 2 : Math.min(h + 1, 6);
+        return '<h' + sh + iattr + '>' + this.inline(node) + '</h' + sh + '>';
+      }
       case 'p': return '<p' + iattr + '>' + this.inline(node) + '</p>';
       case 'epigraph':
         return '<blockquote' + iattr + '>' + this.blocks(node, level + 1) + '</blockquote>';
@@ -606,7 +615,8 @@
   Serializer.prototype.replaceBacklinks = function (html) {
     var refs = this.noteRefs;
     return String(html).replace(/\u0000NOTE_BACK:([^\u0000]+)\u0000/g, function (all, noteId) {
-      var refId = refs.get(noteId);
+      var list = refs.get(noteId);
+      var refId = Array.isArray(list) ? list[0] : list;
       if (!refId) return '';
       return '<p class="note-backlink"><a href="#' + escapeXml(refId) + '">↩</a></p>';
     });
@@ -614,14 +624,11 @@
 
   // Сериализация секции в главу (без заголовка верхнего уровня внутри —
   // заголовок вернём отдельно как название главы).
-  Serializer.prototype.sectionBody = function (section, opts) {
-    var skipTitle = !(opts && opts.keepTitle);
+  Serializer.prototype.sectionBody = function (section) {
     var out = '';
     for (var c = section.firstChild; c; c = c.nextSibling) {
       if (c.nodeType !== 1) continue;
-      if (c.localName === 'title') {
-        if (skipTitle) continue; // заголовок главы уже выведен в wrapChapter
-      }
+      if (c.localName === 'title') continue; // заголовок главы уже выведен в wrapChapter
       out += this.block(c, 1);
     }
     if (section.localName === 'section') {
@@ -835,6 +842,7 @@
     var maxChapterBytes = maxChapterKb * 1024;
 
     var zip = new JSZip();
+    var warnings = [];
 
     // Корневой конфигурационный слой обязателен, mimetype без сжатия.
     zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
@@ -858,6 +866,9 @@
       '.verse { text-indent: 0; }',
       '.text-author { text-align: right; text-indent: 0; font-style: italic; }',
       '.date { text-align: right; text-indent: 0; font-style: italic; }',
+      '.chapter-kicker { text-align: center; text-indent: 0; font-size: .9em; letter-spacing: .08em; margin: .2em 0 .1em; }',
+      '.chapter-heading-image { text-align: center; text-indent: 0; margin: .4em 0 .2em; }',
+      '.chapter-heading-image img { max-width: 100%; height: auto; }',
       'table { border-collapse: collapse; } td, th { border: 1px solid #888; padding: 2px 6px; }',
       'img { max-width: 100%; }',
       '.cover { margin: 0; padding: 0; text-align: center; }',
@@ -868,6 +879,7 @@
       '.cover-text p { text-indent: 0; }',
       '.annotation p { text-indent: 0; }',
       '.internal-link { text-decoration: none; }',
+      '.broken-link { text-decoration: underline dotted; }',
       '.note-link { vertical-align: super; font-size: .8em; }',
       '.note-section { font-size: .9em; margin-top: 1.2em; }',
       '.note-section p { text-indent: 0; }',
@@ -907,49 +919,306 @@
       return '';
     }
 
-    function ownHeading(sec) {
-      var t = directChild(sec, 'title');
-      if (!t) return '';
-      return deepText(t).replace(/\s+/g, ' ').trim();
+    function imageIdOf(el) {
+      var href = attr(el, 'xlink:href');
+      if (!href) href = attr(el, 'href');
+      return String(href || '').replace(/^#/, '');
     }
-
+    function imageAltOf(el) {
+      return attr(el, 'alt') || attr(el, 'title') || '';
+    }
+    function imageSizeOf(data) {
+      if (!data || data.length < 10) return null;
+      if (data[0] === 0x42 && data[1] === 0x4d && data.length >= 26) {
+        var bw = ((data[18] | (data[19] << 8) | (data[20] << 16) | (data[21] << 24)) >>> 0);
+        var bh = (data[22] | (data[23] << 8) | (data[24] << 16) | (data[25] << 24)) | 0;
+        return { w: bw, h: Math.abs(bh) };
+      }
+      if (data.length >= 30 && data[0] === 0x52 && data[1] === 0x49 && data[2] === 0x46 && data[3] === 0x46 &&
+          data[8] === 0x57 && data[9] === 0x45 && data[10] === 0x42 && data[11] === 0x50) {
+        var chunk = String.fromCharCode(data[12], data[13], data[14], data[15]);
+        if (chunk === 'VP8X') {
+          return { w: 1 + (data[24] | (data[25] << 8) | (data[26] << 16)),
+                   h: 1 + (data[27] | (data[28] << 8) | (data[29] << 16)) };
+        }
+        if (chunk === 'VP8 ' && data[23] === 0x9d && data[24] === 0x01 && data[25] === 0x2a) {
+          return { w: (data[26] | (data[27] << 8)) & 0x3fff,
+                   h: (data[28] | (data[29] << 8)) & 0x3fff };
+        }
+        if (chunk === 'VP8L' && data[20] === 0x2f) {
+          var bits = (data[21] | (data[22] << 8) | (data[23] << 16) | (data[24] << 24)) >>> 0;
+          return { w: (bits & 0x3fff) + 1, h: ((bits >>> 14) & 0x3fff) + 1 };
+        }
+      }
+      if (data[0] === 0x89 && data[1] === 0x50 && data[2] === 0x4e && data[3] === 0x47) {
+        if (data.length < 24) return null;
+        var w = ((data[16] << 24) | (data[17] << 16) | (data[18] << 8) | data[19]) >>> 0;
+        var h = ((data[20] << 24) | (data[21] << 16) | (data[22] << 8) | data[23]) >>> 0;
+        return { w: w, h: h };
+      }
+      if (data[0] === 0x47 && data[1] === 0x49 && data[2] === 0x46) {
+        var gw = data[6] | (data[7] << 8);
+        var gh = data[8] | (data[9] << 8);
+        return { w: gw, h: gh };
+      }
+      if (data[0] === 0xFF && data[1] === 0xD8) {
+        var i = 2;
+        while (i + 9 < data.length) {
+          if (data[i] !== 0xFF) { i++; continue; }
+          var marker = data[i + 1];
+          if (marker === 0xD8 || marker === 0x01 || (marker >= 0xD0 && marker <= 0xD7)) { i += 2; continue; }
+          var len = (data[i + 2] << 8) | data[i + 3];
+          if (marker >= 0xC0 && marker <= 0xCF && marker !== 0xC4 && marker !== 0xC8 && marker !== 0xCC) {
+            var jh = (data[i + 5] << 8) | data[i + 6];
+            var jw = (data[i + 7] << 8) | data[i + 8];
+            return { w: jw, h: jh };
+          }
+          if (len < 2) break;
+          i += 2 + len;
+        }
+      }
+      return null;
+    }
+    function isHeadingImageId(id) {
+      var b = binaries[id];
+      if (!b) return false;
+      var sz = imageSizeOf(b.data);
+      if (!sz || !sz.w || !sz.h) return false;
+      // Заголовок-картинка: широкая и невысокая (как «ГЛАВА 1» 400×38).
+      return sz.w >= 200 && sz.h <= 160 && (sz.w / sz.h) >= 4;
+    }
+    function headingImageHtml(imgId, alt) {
+      var b = binaries[imgId];
+      if (!b) return '';
+      return '<h1 class="chapter-heading-image"><img alt="' + escapeXml(alt || '') +
+        '" src="images/' + escapeXml(b.file) + '"/></h1>';
+    }
+    function normHeading(s) {
+      var x = String(s || '').toLowerCase().replace(/ё/g, 'е');
+      try { return x.replace(/[^\p{L}\p{N}]+/gu, ''); }
+      catch (e) { return x.replace(/[^a-z0-9а-я]+/gi, ''); }
+    }
+    function titleInfo(sec) {
+      var t = directChild(sec, 'title');
+      if (!t) return { text: '', imageId: '', alt: '', titleImageId: '', titleImageAlt: '' };
+      var text = deepText(t).replace(/\s+/g, ' ').trim();
+      var imgs = byTag(t, 'image');
+      var imgId = '', imgAlt = '';
+      if (imgs.length) {
+        imgId = imageIdOf(imgs[0]);
+        if (!binaries[imgId]) imgId = '';
+        else imgAlt = imageAltOf(imgs[0]);
+      }
+      if (text) return { text: text, imageId: '', alt: '', titleImageId: imgId, titleImageAlt: imgAlt };
+      if (imgId) return { text: '', imageId: imgId, alt: imgAlt, titleImageId: '', titleImageAlt: '' };
+      return { text: '', imageId: '', alt: '', titleImageId: '', titleImageAlt: '' };
+    }
+    function hasOwnTitle(sec) {
+      var ti = titleInfo(sec);
+      return !!(ti.text || ti.imageId);
+    }
+    function isStrongHeadingImageId(id) {
+      var b = binaries[id];
+      if (!b) return false;
+      var sz = imageSizeOf(b.data);
+      return !!(sz && sz.w >= 300 && sz.h <= 70 && sz.h > 0 && (sz.w / sz.h) >= 8);
+    }
+    function hasOwnChapterContent(node) {
+      for (var c = node.firstChild; c; c = c.nextSibling) {
+        if (c.nodeType === 3) {
+          if (String(c.nodeValue || '').trim()) return true;
+          continue;
+        }
+        if (c.nodeType !== 1) continue;
+        var tag = c.localName;
+        if (tag === 'title' || tag === 'empty-line') continue;
+        if (tag === 'section') {
+          if (hasOwnTitle(c)) continue; // отдельная глава-подглава
+          if (hasOwnChapterContent(c)) return true;
+          continue;
+        }
+        return true;
+      }
+      return false;
+    }
+    function hasTitledChild(node) {
+      for (var c = node.firstChild; c; c = c.nextSibling) {
+        if (c.nodeType !== 1) continue;
+        if (c.localName !== 'section') continue;
+        if (hasOwnTitle(c)) return true;
+        if (hasTitledChild(c)) return true;
+      }
+      return false;
+    }
     function ensureSectionId(sec, assignAuto) {
       var sid = attr(sec, 'id');
       if (sid) return serializer.nodeId(sec, sid);
       if (assignAuto) return serializer.nextAutoId();
       return '';
     }
+    function bodyHasText(node) {
+      for (var c = node.firstChild; c; c = c.nextSibling) {
+        if (c.nodeType === 3) {
+          if (String(c.nodeValue || '').trim()) return true;
+          continue;
+        }
+        if (c.nodeType !== 1) continue;
+        if (c.localName === 'title') continue;
+        if (c.localName === 'section' && hasOwnTitle(c)) continue;
+        if (bodyHasText(c)) return true;
+      }
+      return false;
+    }
+    function adjacentEmptyLines(node) {
+      var out = [];
+      function take(sib, dir) {
+        var p = sib;
+        while (p) {
+          if (p.nodeType === 3 && !String(p.nodeValue || '').trim()) { p = dir === 'prev' ? p.previousSibling : p.nextSibling; continue; }
+          if (p.nodeType === 1 && p.localName === 'empty-line') {
+            out.push(p);
+            p = dir === 'prev' ? p.previousSibling : p.nextSibling;
+            continue;
+          }
+          break;
+        }
+      }
+      take(node.previousSibling, 'prev');
+      take(node.nextSibling, 'next');
+      return out;
+    }
+    function findLeadingHeadingImage(sec) {
+      var found = null;
+      function walk(node, insideUntitled) {
+        for (var c = node.firstChild; c; c = c.nextSibling) {
+          if (c.nodeType === 3) {
+            if (String(c.nodeValue || '').trim()) return 'stop';
+            continue;
+          }
+          if (c.nodeType !== 1) continue;
+          var tag = c.localName;
+          if (tag === 'title' || tag === 'empty-line') continue;
+          if (tag === 'section') {
+            if (hasOwnTitle(c)) return 'stop'; // содержимое подглавы-главы
+            var r = walk(c, true);
+            if (r !== 'none') return r;
+            continue;
+          }
+          if (tag === 'image') {
+            var id = imageIdOf(c);
+            if (isHeadingImageId(id)) { found = { skipNode: c, imgId: id, alt: imageAltOf(c), adjacent: adjacentEmptyLines(c), insideUntitled: insideUntitled }; return 'found'; }
+            return 'stop';
+          }
+          if (tag === 'p') {
+            var els = childElements(c);
+            if (els.length === 1 && els[0].localName === 'image' && !deepText(c).trim()) {
+              var pid = imageIdOf(els[0]);
+              if (isHeadingImageId(pid)) { found = { skipNode: c, imgId: pid, alt: imageAltOf(els[0]), adjacent: adjacentEmptyLines(c), insideUntitled: insideUntitled }; return 'found'; }
+            }
+            return 'stop';
+          }
+          // Любой другой блок (стихи, цитата, таблица, текст) — уже содержимое.
+          return 'stop';
+        }
+        return 'none';
+      }
+      walk(sec, false);
+      return found;
+    }
 
     // Рендер содержимого секции (без её заголовка): вложенные <section> с
     // заголовком становятся отдельными главами (preorder), а без заголовка —
-    // остаются в текущей главе в обёртке fb2-section.
-    function renderSectionContent(container, domLevel, chapterDepth) {
+    // остаются в текущей главе в обёртке fb2-section. skipSet — узлы, которые
+    // уже выведены как заголовок-картинка и не должны повторяться в теле.
+    function renderSectionContent(container, domLevel, chapterDepth, skipSet, state) {
       var out = '';
       for (var c = container.firstChild; c; c = c.nextSibling) {
         if (c.nodeType !== 1) continue;
+        if (skipSet && skipSet.has(c)) continue;
         if (c.localName === 'title') continue; // заголовок главы выводит wrapChapter
         if (c.localName === 'section') {
-          if (ownHeading(c)) {
+          if (hasOwnTitle(c)) {
             buildSectionChapter(c, chapterDepth + 1, '');
           } else {
             var sid = ensureSectionId(c, true);
-            var inner = renderSectionContent(c, domLevel + 1, chapterDepth);
+            var inner = renderSectionContent(c, domLevel + 1, chapterDepth, skipSet, state);
             if (sid) out += '<div class="fb2-section" id="' + escapeXml(sid) + '">' + inner + '</div>';
             else out += inner;
           }
           continue;
         }
+        if (c.localName === 'empty-line' && state && state.atStart) continue;
+        if (state) state.atStart = false;
         out += serializer.block(c, domLevel);
       }
       return out;
     }
 
-    function buildSectionChapter(sec, depth, fallbackTitle) {
-      var title = ownHeading(sec) || fallbackTitle || '';
+    var autoChapterCounter = 0;
+    var pendingKicker = null;
+    function buildSectionChapter(sec, depth, fallbackTitle, opts) {
+      opts = opts || {};
+      var ti = titleInfo(sec);
+      var leading = findLeadingHeadingImage(sec);
+      var headingAlt = (leading && leading.alt) || '';
+      var borrowLeading = false;
+      if (leading && leading.imgId) {
+        if (ti.text) {
+          // Текстовый заголовок не подменяем случайной широкой картинкой:
+          // только при совпадении alt/title с текстом заголовка.
+          if (headingAlt) borrowLeading = normHeading(headingAlt) === normHeading(ti.text);
+          else if (leading.insideUntitled) borrowLeading = isStrongHeadingImageId(leading.imgId);
+        } else {
+          borrowLeading = true;
+        }
+      }
+      var borrowedImage = ti.imageId || (borrowLeading ? leading.imgId : '');
+      var alt = ti.imageId ? ti.alt : (borrowLeading ? headingAlt : '');
+      var ownContent = hasOwnChapterContent(sec);
+      var childChapters = hasTitledChild(sec);
+      // Контейнер («ПРОЛОГ», «КНИГА I»): только заголовок и озаглавленные
+      // подсекции — не создаём пустую spine-страницу, оставляем группу в TOC.
+      if (ti.text && !ownContent && childChapters) {
+        var group = { title: ti.text, html: '', depth: depth, isGroup: true, noHeading: true, notes: false, annotation: false };
+        chapters.push(group);
+        var prevKicker = pendingKicker;
+        pendingKicker = { text: ti.text, used: false };
+        renderSectionContent(sec, 1, depth, null, { atStart: true });
+        pendingKicker = prevKicker;
+        return group;
+      }
+      // Служебная/титульная секция без заголовка: не даём искусственный
+      // «Глава N» и не добавляем в TOC, содержимое остаётся страницей книги.
+      var frontMatter = opts.service || (!ti.text && !ti.imageId && !borrowedImage && !childChapters && !bodyHasText(sec));
+      if (frontMatter) {
+        var chf = { title: (meta && meta.title) ? meta.title : 'Book', html: '', depth: depth, noToc: true, noHeading: true, notes: false, annotation: false };
+        chapters.push(chf);
+        var frontBody = renderSectionContent(sec, 1, depth, null, { atStart: true });
+        if (!String(frontBody || '').trim() && childChapters) {
+          var pos = chapters.indexOf(chf);
+          if (pos >= 0) chapters.splice(pos, 1);
+          return null;
+        }
+        chf.html = frontBody;
+        return chf;
+      }
+      var title = ti.text || alt || fallbackTitle || '';
+      if (!title && borrowedImage) title = alt || ('Глава ' + (++autoChapterCounter));
+      if (!title) title = fallbackTitle || ('Глава ' + (++autoChapterCounter));
       var sid = ensureSectionId(sec, depth > 0);
       var ch = { title: title, html: '', depth: depth, notes: false, annotation: false };
+      // Название контейнера («КНИГА I») выводим надзаголовком на первой
+      // дочерней главе, чтобы в TOC и в футере оставалось имя самой главы.
+      if (pendingKicker && !pendingKicker.used) { ch.kicker = pendingKicker.text; pendingKicker.used = true; }
+      var skipSet = null;
+      if (borrowLeading && leading) {
+        skipSet = new Set();
+        skipSet.add(leading.skipNode);
+        if (leading.adjacent) leading.adjacent.forEach(function (n) { skipSet.add(n); });
+      }
+      ch.headingHtml = borrowedImage ? headingImageHtml(borrowedImage, alt || title) : '';
       chapters.push(ch);
-      var body = renderSectionContent(sec, 1, depth);
+      var body = renderSectionContent(sec, 1, depth, skipSet, { atStart: true });
       if (sid) ch.html = '<div class="fb2-section" id="' + escapeXml(sid) + '">' + body + '</div>';
       else ch.html = body;
       return ch;
@@ -973,10 +1242,14 @@
         chapters.push({ title: baseTitle || '', html: r0.html, depth: 0, notes: false, annotation: false });
         return 1;
       }
+      var hasTitled = sections.some(function (s) { return hasOwnTitle(s); });
+      var seenTitled = false;
       var n = 0;
-      sections.forEach(function (sec, i) {
-        var fallback = baseTitle || ('Глава ' + (startIndex + i + 1));
-        buildSectionChapter(sec, 0, fallback);
+      sections.forEach(function (sec) {
+        var titled = hasOwnTitle(sec);
+        var service = !titled && hasTitled && !seenTitled;
+        if (titled) seenTitled = true;
+        buildSectionChapter(sec, 0, baseTitle || '', { service: service });
         n++;
       });
       return n;
@@ -1032,6 +1305,7 @@
     // подглавам, а части остаются только в spine и не добавляют TOC-пунктов.
     var fileEntries = [];
     chapters.forEach(function (ch, ci) {
+      if (ch.isGroup) { ch.parts = []; ch.file = ''; return; }
       var htmls = splitEnabled ? splitHtmlBlocks(ch.html, maxChapterBytes) : [ch.html];
       ch.parts = [];
       htmls.forEach(function (h, pi) {
@@ -1044,7 +1318,7 @@
       ent.file = 'chapter-' + (k + 1) + '.xhtml';
     });
     chapters.forEach(function (ch) {
-      ch.file = ch.parts[0].file;
+      if (!ch.isGroup) ch.file = ch.parts.length ? ch.parts[0].file : '';
     });
 
     // --- Кросс-главные якоря: href="#id" → "chapter-N.xhtml#id" ----------
@@ -1062,19 +1336,41 @@
         return f && f !== own ? 'href="' + f + '#' + id + '"' : all;
       });
     });
+    // Битые внутренние ссылки: цели нет ни в одной главе — снимаем href
+    // (иначе переход в никуда), сохраняем текст и id, пишем предупреждение.
+    fileEntries.forEach(function (ent) {
+      ent.html = ent.html.replace(/<a\b([^>]*?\bhref="#([^"]+)"[^>]*)>([\s\S]*?)<\/a>/g, function (all, attrs, id, inner) {
+        if (idToFile[id]) return all;
+        warnings.push('link #' + id);
+        var idm = /\bid="([^"]*)"/.exec(attrs);
+        return '<span class="broken-link"' + (idm ? ' id="' + idm[1] + '"' : '') + '>' + inner + '</span>';
+      });
+    });
 
     // --- Вложенное оглавление: каждый пункт = отдельная глава/подглава ---
     function buildTocTree() {
       var roots = [], stack = [];
       chapters.forEach(function (ch) {
-        if (!ch.title) return;
-        var node = { title: ch.title, src: ch.file, children: [] };
         var depth = ch.depth || 0;
+        if (!ch.title || ch.noToc) {
+          while (stack.length && stack[stack.length - 1].depth >= depth) stack.pop();
+          return;
+        }
+        var node = { title: ch.title, src: ch.file || '', group: !!ch.isGroup, children: [] };
         while (stack.length && stack[stack.length - 1].depth >= depth) stack.pop();
         if (stack.length) stack[stack.length - 1].node.children.push(node);
         else roots.push(node);
         stack.push({ depth: depth, node: node });
       });
+      function fillGroupSrc(node) {
+        if (node.src) return node.src;
+        for (var i = 0; i < node.children.length; i++) {
+          var f = fillGroupSrc(node.children[i]);
+          if (f) { node.src = f; return f; }
+        }
+        return '';
+      }
+      roots.forEach(fillGroupSrc);
       return roots;
     }
     var tocNodes = buildTocTree();
@@ -1087,10 +1383,13 @@
       var ch = ent.chapter;
       var fid = 'ch' + (k + 1);
       var fname = ent.file;
-      oebps.file(fname, wrapChapter(ch.title, ent.html, meta.lang, {
+      var wrapOpts = {
         notes: !!ch.notes,
-        noHeading: ent.partIndex > 0
-      }));
+        noHeading: ent.partIndex > 0 || !!ch.noHeading
+      };
+      if (ent.partIndex === 0 && ch.kicker) wrapOpts.kicker = ch.kicker;
+      if (ent.partIndex === 0 && ch.headingHtml) wrapOpts.headingHtml = ch.headingHtml;
+      oebps.file(fname, wrapChapter(ch.title, ent.html, meta.lang, wrapOpts));
       manifest.push({ id: fid, href: fname, mediaType: 'application/xhtml+xml' });
       spine.push(fid);
     });
@@ -1103,7 +1402,11 @@
       var b = binaries[bid];
       var fname = 'images/' + b.file;
       var used = false;
-      fileEntries.forEach(function (ent) { if (ent.html.indexOf('images/' + b.file) >= 0) used = true; });
+      fileEntries.forEach(function (ent) {
+        if (ent.html.indexOf('images/' + b.file) >= 0) used = true;
+        if (ent.partIndex === 0 && ent.chapter && ent.chapter.headingHtml &&
+            ent.chapter.headingHtml.indexOf('images/' + b.file) >= 0) used = true;
+      });
       used = used || !!b.isCover;
       if (used) oebps.file(fname, b.data);
       if (b.isCover) coverId = imageManifest.length;
@@ -1138,7 +1441,9 @@
     // content.opf
     oebps.file('content.opf', buildOpf(meta, manifest, spine, imageManifest, coverId, guide));
 
-    return zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+    return zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } }).then(function (blob) {
+      return { blob: blob, warnings: warnings };
+    });
   }
 
   function buildCoverXhtml(meta, imgHref) {
@@ -1165,7 +1470,10 @@
 
   function wrapChapter(title, body, lang, opts) {
     var bodyTag = (opts && opts.notes) ? '<body id="notes" class="notes">' : '<body>';
-    var heading = (opts && opts.noHeading) ? '' : '<h1>' + escapeXml(title) + '</h1>\n';
+    var heading = '';
+    if (opts && opts.kicker) heading += '<p class="chapter-kicker">' + escapeXml(opts.kicker) + '</p>\n';
+    if (opts && opts.headingHtml) heading += opts.headingHtml + '\n';
+    else heading += (opts && opts.noHeading) ? '' : '<h1>' + escapeXml(title) + '</h1>\n';
     return '<?xml version="1.0" encoding="UTF-8"?>\n' +
       '<!DOCTYPE html>\n' +
       '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="' + escapeXml(lang) + '" lang="' + escapeXml(lang) + '">\n' +
@@ -1177,7 +1485,10 @@
   function renderNavList(nodes) {
     return '<ol>\n' + nodes.map(function (n) {
       var kids = (n.children && n.children.length) ? '\n' + renderNavList(n.children) : '';
-      return '<li><a href="' + escapeXml(n.src) + '">' + escapeXml(n.title) + '</a>' + kids + '</li>';
+      var label = (n.group || !n.src)
+        ? '<span class="toc-group">' + escapeXml(n.title) + '</span>'
+        : '<a href="' + escapeXml(n.src) + '">' + escapeXml(n.title) + '</a>';
+      return '<li>' + label + kids + '</li>';
     }).join('\n') + '\n</ol>';
   }
 
@@ -1271,8 +1582,9 @@
       return /(cover|oblozh|облож|обгортка|джакет)/i.test(k);
     })[0];
     if (named) return named;
-    // Если обложка не помечена, часто это первая картинка книги.
-    return keys[0];
+    // Без явного <coverpage> и без «говорящего» имени обложкой не угадываем:
+    // будет сгенерирована безопасная текстовая обложка.
+    return null;
   }
 
   // ---------------------------------------------------------------------
@@ -1283,9 +1595,16 @@
     text = fixCommonXmlEntities(text);
     text = escapeInvalidXmlAmpersands(text);
     var parser = new DOMParser();
-    var doc = parser.parseFromString(text, 'text/xml');
-    if (doc.getElementsByTagNameNS('*', 'parsererror').length) {
+    var doc;
+    try {
+      doc = parser.parseFromString(text, 'text/xml');
+    } catch (e) {
       throw new Error('Invalid FB2 XML');
+    }
+    if (!doc || !doc.documentElement) throw new Error('Invalid FB2 XML');
+    if (doc.getElementsByTagNameNS) {
+      var errs = doc.getElementsByTagNameNS('*', 'parsererror');
+      if (errs && errs.length) throw new Error('Invalid FB2 XML');
     }
     return doc;
   }
@@ -1354,12 +1673,19 @@
     // Бинарники: <binary id="" content-type="">base64</binary>
     var binaries = {};
     var usedImageFiles = {};
+    var binaryWarnings = [];
     byTag(doc, 'binary').forEach(function (b) {
       var id = attr(b, 'id');
       if (!id) return;
       if (binaries[id]) return;
-      var mime = attr(b, 'content-type') || 'image/jpeg';
-      var data = base64ToUint8(deepText(b));
+      var mime = normalizeMime(attr(b, 'content-type') || 'image/jpeg');
+      var data;
+      try {
+        data = base64ToUint8(deepText(b));
+      } catch (e) {
+        binaryWarnings.push('binary ' + id + ': ' + ((e && e.message) || e));
+        return;
+      }
       var ext = mimeToExt(mime);
       var baseFile = imageFileName(id, ext);
       var fileName = baseFile, n = 1;
@@ -1388,13 +1714,14 @@
       date: m.date
     };
 
-    return buildEpub(doc, binaries, meta, options).then(function (blob) {
+    return buildEpub(doc, binaries, meta, options).then(function (built) {
       return {
-        blob: blob,
+        blob: built.blob,
         filename: slugify(m.title) + '.epub',
         title: m.title,
         author: m.author,
-        authors: m.authors
+        authors: m.authors,
+        warnings: binaryWarnings.concat(built.warnings || [])
       };
     });
   }

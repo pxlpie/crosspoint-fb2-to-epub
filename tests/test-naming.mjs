@@ -54,7 +54,7 @@ ok(ctx.sanitizeBaseName('a'.repeat(120)+'.fb2').length===80,'sanitizeBaseName 80
 const ctx2={console, Set, Map, decodeURIComponent, encodeURIComponent, DEFAULT_DEST:'/books'};
 ctx2.window={location:{hostname:'crosspoint.local'}};
 vm.createContext(ctx2);
-for (const n of ['normalizeDirPath','splitEpubName','normNameKey','isNameTaken','addName','isFileExistsError']) vm.runInContext(extract(n), ctx2);
+for (const n of ['normalizeDirPath','splitEpubName','normNameKey','isNameTaken','addName','isFileExistsError','wsUrl']) vm.runInContext(extract(n), ctx2);
 vm.runInContext('async '+extract('uploadWithUniqueName'), ctx2);
 let calls=[];
 ctx2.ensureDir=async()=>{};
@@ -71,13 +71,19 @@ ctx2.httpUploadNoOverwrite=async(dest,blob,name)=>{ calls.push('http:'+name); if
 const r2=await ctx2.uploadWithUniqueName('/books', {}, 'X', new Set());
 ok(r2.filename==='X (2).epub','HTTP fallback suffix retry: '+r2.filename);
 ok(calls.join(',')==='http:X.epub,http:X (2).epub','HTTP called twice with suffix: '+calls.join(','));
-// partial WS failure => HTTP overwrite of the same (own) filename, no " (2)"
+// partial WS failure => HTTP never overwrites the same name (even own partial); takes next suffix
 ctx2.uploadViaWebSocket=async()=>{ const e=new Error('WebSocket closed during upload'); e.partial=true; throw e; };
 let httpCalls=[];
-ctx2.httpUploadNoOverwrite=async(dest,blob,name,ow)=>{ httpCalls.push([name,!!ow]); if (!ow) { const e=new Error('File already exists: P.epub'); throw e; } return dest+'/'+name; };
+ctx2.httpUploadNoOverwrite=async(dest,blob,name)=>{ httpCalls.push(name); if (name==='P.epub') { const e=new Error('File already exists: P.epub'); throw e; } return dest+'/'+name; };
 const r3=await ctx2.uploadWithUniqueName('/books', {}, 'P', new Set());
-ok(r3.filename==='P.epub','partial WS retry keeps original name: '+r3.filename);
-ok(httpCalls.some(c=>c[0]==='P.epub'&&c[1]===true),'overwrite used only for partial WS retry: '+JSON.stringify(httpCalls));
+ok(r3.filename==='P (2).epub','partial WS collision moves to next free name: '+r3.filename);
+ok(httpCalls.join(',')==='P.epub,P (2).epub','HTTP retried with suffix and no overwrite: '+httpCalls.join(','));
+ok(!/overwrite=1/.test(src),'upload never sends overwrite=1');
+// wsUrl on HTTPS returns null (HTTP fallback only)
+ctx2.window={location:{hostname:'crosspoint.local',protocol:'https:'}};
+ok(ctx2.wsUrl()===null,'wsUrl disabled on HTTPS page');
+ctx2.window={location:{hostname:'crosspoint.local',protocol:'http:'}};
+ok(ctx2.wsUrl()==='ws://crosspoint.local:81/','wsUrl works on HTTP page');
 
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
 process.exit(fail?1:0);

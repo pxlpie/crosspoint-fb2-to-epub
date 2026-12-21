@@ -2,7 +2,8 @@ import fs from 'fs'; import vm from 'vm'; import JSZip from 'jszip'; import { DO
 import { fileURLToPath } from 'url';
 const base = fileURLToPath(new URL('../fb2-to-epub.crosspoint-plugin/', import.meta.url)).replace(/\/$/, '');
 import { fileURLToPath as _fu } from 'url';
-const BOOK = _fu(new URL('../../andzhej_sapkovskij-bashnya_lastochki-61f1af9139c99.fb2.zip', import.meta.url));
+let BOOK = _fu(new URL('../../andzhej_sapkovskij-bashnya_lastochki-61f1af9139c99.fb2.zip', import.meta.url));
+if (!fs.existsSync(BOOK)) BOOK = _fu(new URL('../../books/andzhej_sapkovskij-bashnya_lastochki-61f1af9139c99.fb2.zip', import.meta.url));
 const fb2src=fs.readFileSync(base+'/fb2.js','utf8');
 if (!fs.existsSync(BOOK)) { console.log('SKIP: heavy book not found at '+BOOK); process.exit(0); }
 const psrc=fs.readFileSync(base+'/plugin.js','utf8');

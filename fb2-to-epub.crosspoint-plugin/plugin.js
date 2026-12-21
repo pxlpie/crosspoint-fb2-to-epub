@@ -113,6 +113,7 @@
       stage_skipped: 'already there — skipped',
       done_summary: 'Done: {ok} added, {skipped} skipped (already existed), {fail} failed',
       optimizer_fallback: 'Could not shrink the book: {msg}. It will be saved without shrinking.',
+      convert_warnings: 'Some embedded files could not be read and were skipped ({n}): {msg}',
       name_mode_label: 'File name on the reader:',
       name_title_author: 'Title — Author',
       name_title: 'Title only',
@@ -181,6 +182,7 @@
       stage_skipped: 'уже есть — пропущено',
       done_summary: 'Готово: добавлено книг — {ok}, пропущено (уже были) — {skipped}, с ошибками — {fail}',
       optimizer_fallback: 'Не удалось ужать книгу: {msg}. Книга загрузится без сжатия.',
+      convert_warnings: 'Не удалось прочитать часть встроенных файлов, они пропущены ({n}): {msg}',
       name_mode_label: 'Название файла на ридере:',
       name_title_author: 'Название — Автор',
       name_title: 'Только название',
@@ -312,7 +314,11 @@
         var s = document.createElement('script');
         s.src = src;
         s.onload = resolve;
-        s.onerror = function () { reject(new Error('Failed to load ' + src)); };
+        s.onerror = function () {
+          // Неудачный тег не остаётся в DOM и не мешает повторной загрузке.
+          try { if (s.parentNode) s.parentNode.removeChild(s); } catch (e) {}
+          reject(new Error('Failed to load ' + src));
+        };
         document.body.appendChild(s);
       });
     }
@@ -572,23 +578,27 @@
         });
       }
       return optReady.then(async function () {
-        // Повтор /api/status, если прошлый запрос не удался (ошибка не
-        // кэшируется навсегда); при успехе detectedDevice обновится.
-        if (!deviceStatus || deviceStatus._failed) await loadDeviceStatus();
-        installOptimizerShim();
-        return true;
+        try {
+          // Повтор /api/status, если прошлый запрос не удался (ошибка не
+          // кэшируется навсегда); при успехе detectedDevice обновится.
+          if (!deviceStatus || deviceStatus._failed) await loadDeviceStatus();
+          installOptimizerShim();
+          return true;
+        } catch (e) {
+          // Ошибка в .then не должна навсегда оставлять отклонённый промис:
+          // сбрасываем кэш загрузки и восстанавливаем глобалы оптимизатора.
+          optReady = null;
+          restoreOptimizerGlobals();
+          throw e;
+        }
       });
     }
 
     async function optimizeEpub(blob, filename, opts, onPct) {
       try {
-        // Ручной выбор устройства (opts.device) должен работать, даже если
-        // /api/status вернул неизвестное имя: даём detectedDevice шанс
-        // получить профиль из opts до проверки в applyOptimizerSettings.
-        if (opts && opts.device && opts.device !== 'auto') {
-          var manualDev = normalizeDeviceKey(opts.device);
-          if (manualDev) detectedDevice = manualDev;
-        }
+        // Ручной выбор устройства передаётся в applyOptimizerSettings через
+        // opts.device и не меняет глобальный detectedDevice (иначе следующий
+        // запуск с «Авто» унаследует прошлый ручной профиль).
         await ensureOptimizer();
         protectedCropPaths = new Set();
         if (opts && opts.autoCrop) {
@@ -610,6 +620,7 @@
           if (onPct) onPct(Number(percent) || 0);
         });
       } finally {
+        protectedCropPaths = new Set();
         restoreOptimizerGlobals();
       }
     }
@@ -645,6 +656,7 @@
       if (ensuredDirs[dir]) return;
       var parts = dir.split('/').filter(Boolean);
       var cur = '';
+      var allOk = true;
       for (var i = 0; i < parts.length; i++) {
         var parent = cur || '/';
         cur = cur + '/' + parts[i];
@@ -652,14 +664,20 @@
         body.set('name', parts[i]);
         body.set('path', parent);
         try {
-          await fetch('/mkdir', {
+          var r = await fetch('/mkdir', {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: body.toString()
           });
-        } catch (e) { /* папка уже есть или создать не удалось — решает /upload */ }
+          // 409/уже существует — каталог на месте; 5xx/сеть — не кэшируем,
+          // чтобы следующая попытка загрузки снова попробовала создать папку.
+          if (!r.ok && r.status !== 409) allOk = false;
+        } catch (e) {
+          allOk = false;
+        }
       }
-      ensuredDirs[dir] = true;
+      if (allOk) ensuredDirs[dir] = true;
+      else delete ensuredDirs[dir];
     }
 
     // ----------------------------------------------------------------
@@ -669,6 +687,9 @@
     // ----------------------------------------------------------------
     function wsUrl() {
       var loc = window.location;
+      // На HTTPS-странице браузер заблокирует ws:// (mixed content), а на
+      // нестандартном порту порт 81 почти наверняка закрыт — сразу HTTP-путь.
+      if (!loc || loc.protocol === 'https:') return null;
       var host = loc.hostname || 'crosspoint.local';
       return 'ws://' + host + ':81/';
     }
@@ -695,8 +716,10 @@
           err.partial = sentAny;
           reject(err);
         }
+        var url = wsUrl();
+        if (!url) { reject(new Error('WebSocket unavailable')); return; }
         try {
-          ws = new WebSocket(wsUrl());
+          ws = new WebSocket(url);
         } catch (e) { reject(new Error('WS connect failed')); return; }
         ws.binaryType = 'arraybuffer';
         armTimer();
@@ -801,11 +824,11 @@
       } catch (e) { /* пустой набор — коллизии разрулит сервер */ }
       return names;
     }
-    async function httpUploadNoOverwrite(destDir, blob, filename, overwrite) {
+    async function httpUploadNoOverwrite(destDir, blob, filename) {
       destDir = normalizeDirPath(destDir, DEFAULT_DEST);
       var form = new FormData();
       form.append('file', blob, filename);
-      var url = '/upload?path=' + encodeURIComponent(destDir) + (overwrite ? '&overwrite=1' : '');
+      var url = '/upload?path=' + encodeURIComponent(destDir);
       var r = await fetch(url, { method: 'POST', body: form });
       var text = '';
       try { text = await r.text(); } catch (e) {}
@@ -831,17 +854,15 @@
         addName(names, cand);
         return cand;
       }
-      var wsOK = true;
+      var wsOK = !!wsUrl();
       var candidate = nextFree();
       for (var guard = 0; guard < 200; guard++) {
-        var wsPartial = false;
         if (wsOK) {
           try {
             await uploadViaWebSocket(blob, candidate, destDir, onProgress);
             return { dest: (destDir === '/' ? '' : destDir) + '/' + candidate, filename: candidate };
           } catch (e) {
             if (isFileExistsError(e)) { candidate = nextFree(); continue; }
-            wsPartial = !!(e && e.partial);
             console.warn('WS upload failed, falling back to HTTP:', e && e.message);
             wsOK = false;
           }
@@ -852,25 +873,14 @@
           if (onProgress) onProgress(1);
           return { dest: destPath, filename: candidate };
         } catch (e2) {
-          if (isFileExistsError(e2)) {
-            // Если WS оборвался после частичной передачи, на сервере мог
-            // остаться недописанный файл с этим именем. Перезаписываем его
-            // своим же полным EPUB (не создаём « (2)»); существующие чужие
-            // файлы перезаписаны быть не могут — имя было свободно до WS.
-            if (wsPartial) {
-              try {
-                var destPath2 = await httpUploadNoOverwrite(destDir, blob, candidate, true);
-                if (onProgress) onProgress(1);
-                return { dest: destPath2, filename: candidate };
-              } catch (e3) {
-                if (!isFileExistsError(e3)) throw e3;
-              }
-            }
-            candidate = nextFree(); continue;
-          }
+          // Никогда не перезаписываем существующий файл (в т. ч. после
+          // оборванной WS-передачи): при коллизии берём следующий суффикс.
+          if (isFileExistsError(e2)) { candidate = nextFree(); continue; }
+          delete ensuredDirs[destDir];
           throw e2;
         }
       }
+      delete ensuredDirs[destDir];
       throw new Error('Could not find a free file name');
     }
 
@@ -978,44 +988,63 @@
         zip.forEach(function (rel, entry) {
           if (!entry.dir && /\.(png|jpe?g|gif|webp|bmp)$/i.test(rel)) files.push(rel);
         });
-        await Promise.all(files.map(function (rel) {
-          return new Promise(function (resolve) {
-            var img = new Image();
-            var url = null;
-            var done = false;
-            function finish() {
-              if (done) return; done = true;
-              if (url) URL.revokeObjectURL(url);
-              resolve();
-            }
-            img.onload = function () {
-              if (done) return;
-              var w = img.width, h = img.height;
-              var isSep = isSeparatorLike(rel, w, h);
-              if (isSep) separators.add(rel);
-              var locked = covers.has(rel) ||
-                /(^|\/)(cover|thumbnail|thumb|icon)[^\/]*\.(jpe?g|png|gif|webp|bmp)$/i.test(rel) ||
-                (w < 200 && h < 200) ||
-                isSep;
-              states[rel] = locked ? 0 : pickImageState(mode, w, h, window.MAX_WIDTH, window.MAX_HEIGHT);
-              if (!locked && (w < 150 || h < 150)) {
-                checkHorizontalSymmetry(img, w, h, 0.85).then(function (sym) {
-                  if (done) return;
-                  if (sym) { states[rel] = 0; separators.add(rel); }
-                  finish();
-                });
-                return;
+        // Ограничиваем параллелизм (2–4 картинки): сотни одновременных
+        // Blob URL + Image + canvas — пик памяти на телефоне.
+        var CONCURRENCY = 3;
+        var nextIdx = 0;
+        async function worker() {
+          while (nextIdx < files.length) {
+            var rel = files[nextIdx++];
+            await new Promise(function (resolve) {
+              var img = new Image();
+              var url = null;
+              var done = false;
+              var timer = null;
+              function finish() {
+                if (done) return; done = true;
+                if (timer) { clearTimeout(timer); timer = null; }
+                if (url) { try { URL.revokeObjectURL(url); } catch (e) {} url = null; }
+                resolve();
               }
-              finish();
-            };
-            img.onerror = function () { if (done) return; states[rel] = 0; finish(); };
-            setTimeout(function () { if (done) return; states[rel] = 0; finish(); }, 8000);
-            zip.file(rel).async('uint8array').then(function (u8) {
-              url = URL.createObjectURL(new Blob([u8]));
-              img.src = url;
-            }).catch(function () { if (done) return; states[rel] = 0; finish(); });
-          });
-        }));
+              img.onload = function () {
+                if (done) return;
+                var w = img.width, h = img.height;
+                var isSep = isSeparatorLike(rel, w, h);
+                if (isSep) separators.add(rel);
+                var locked = covers.has(rel) ||
+                  /(^|\/)(cover|thumbnail|thumb|icon)[^\/]*\.(jpe?g|png|gif|webp|bmp)$/i.test(rel) ||
+                  (w < 200 && h < 200) ||
+                  isSep;
+                states[rel] = locked ? 0 : pickImageState(mode, w, h, window.MAX_WIDTH, window.MAX_HEIGHT);
+                if (!locked && (w < 150 || h < 150)) {
+                  checkHorizontalSymmetry(img, w, h, 0.85).then(function (sym) {
+                    if (done) return;
+                    if (sym) { states[rel] = 0; separators.add(rel); }
+                    finish();
+                  });
+                  return;
+                }
+                finish();
+              };
+              img.onerror = function () { if (done) return; states[rel] = 0; finish(); };
+              timer = setTimeout(function () {
+                if (done) return;
+                console.warn('FB2 to EPUB: image state timeout for ' + rel);
+                states[rel] = 0;
+                finish();
+              }, 8000);
+              zip.file(rel).async('uint8array').then(function (u8) {
+                if (done) return;
+                url = URL.createObjectURL(new Blob([u8]));
+                img.src = url;
+              }).catch(function () { if (done) return; states[rel] = 0; finish(); });
+            });
+          }
+        }
+        var workers = [];
+        var nWorkers = Math.min(CONCURRENCY, files.length);
+        for (var wi = 0; wi < nWorkers; wi++) workers.push(worker());
+        await Promise.all(workers);
       } catch (e) { /* пустая карта — все Normal */ }
       return { states: states, covers: covers, separators: separators };
     }
@@ -1038,7 +1067,14 @@
       var ab = await task.read();
       report(0.15, L('stage_unpacking'));
       var fb2Buf = isZip(task.name) ? await fileFromZip(ab, task.name) : ab;
-      if (skipExisting && nameMode !== 'source' && reservedNames && reservedNames.size > 0) {
+      // Быстрый предпросмотр метаданных нужен только если среди занятых имён
+      // есть хотя бы один .epub: иначе шансов на совпадение имени нет, а
+      // inspect() — полный XML-разбор книги.
+      var hasReservedEpub = false;
+      if (reservedNames && typeof reservedNames.forEach === 'function') {
+        reservedNames.forEach(function (rn) { if (/\.epub$/i.test(String(rn))) hasReservedEpub = true; });
+      }
+      if (skipExisting && nameMode !== 'source' && hasReservedEpub) {
         try {
           var insp = window.FB2.inspect ? window.FB2.inspect(fb2Buf) : null;
           var preBase = '';
@@ -1064,10 +1100,6 @@
         report(0.48, L('stage_optimizing'));
         try {
           var set = optSettings || defaultOptSettings();
-          if (set.device && set.device !== 'auto') {
-            var manualDev = normalizeDeviceKey(set.device);
-            if (manualDev) detectedDevice = manualDev;
-          }
           await ensureOptimizer();
           applyOptimizerSettings(set); // профиль/размеры для расчёта состояний
           if (set.imageMode && set.imageMode !== 'none') {
@@ -1087,6 +1119,7 @@
           optimizerWarning = L('optimizer_fallback', { msg: (e && e.message) || e });
           outBlob = res.blob;
         } finally {
+          protectedCropPaths = new Set();
           restoreOptimizerGlobals();
         }
       }
@@ -1107,7 +1140,12 @@
         report(0.88 + 0.12 * frac, L('stage_uploading_pct', { pct: Math.round(frac * 100) }));
       });
       report(1, L('stage_done'));
-      return { dest: up.dest, filename: up.filename, title: res.title, warning: optimizerWarning };
+      var convertWarning = '';
+      if (res.warnings && res.warnings.length) {
+        convertWarning = L('convert_warnings', { n: res.warnings.length, msg: res.warnings.join('; ') });
+      }
+      var allWarnings = [convertWarning, optimizerWarning].filter(Boolean).join(' ');
+      return { dest: up.dest, filename: up.filename, title: res.title, warning: allWarnings };
     }
 
     function jobOptSettings(args) {
@@ -1250,6 +1288,9 @@
         '.fb2x .fb2x-res-error { color: var(--danger-color, #c0392b); }',
         '.fb2x .fb2x-res-warn { color: var(--warning-text, #78561d); }',
         '.fb2x .fb2x-result-list { margin: 4px 0 8px; }',
+        '.fb2x .fb2x-progress { margin: 6px 0 2px; max-width: 100%; min-width: 0; }',
+        '.fb2x .fb2x-progress progress { width: 100%; display: block; }',
+        '.fb2x .fb2x-progress .fb2x-status { font-size: 13px; word-break: break-word; }',
         '.fb2x .fb2x-muted { font-size: 14px; color: var(--muted-color, #555); }',
         '.fb2x .fb2x-status.fb2x-error { color: var(--danger-color, #c0392b); }',
         '.fb2x .fb2x-icon-btn { min-width: 44px; min-height: 44px; padding: 0 10px; font-size: 20px; line-height: 1; border: 0; background: transparent; color: var(--muted-color, #555); cursor: pointer; }',
@@ -1334,51 +1375,79 @@
       rememberRow.appendChild(rememberText);
       card.appendChild(rememberRow);
 
-      // --- общий прогресс и результаты (рядом с действием, вверху карточки) ---
-      var progressWrap = document.createElement('div');
-      progressWrap.style.margin = '10px 0';
-      var bar = document.createElement('progress');
-      bar.max = 100; bar.value = 0;
-      bar.style.width = '100%';
-      bar.setAttribute('aria-label', L('progress_label'));
-      progressWrap.appendChild(bar);
-      var status = document.createElement('div');
-      status.className = 'fb2x-muted fb2x-status';
-      status.style.wordBreak = 'break-word';
-      status.setAttribute('role', 'status');
-      status.setAttribute('aria-live', 'polite');
-      status.textContent = '';
-      progressWrap.appendChild(status);
-      var resultList = document.createElement('div');
-      resultList.className = 'fb2x-result-list';
-      progressWrap.appendChild(resultList);
-      var openFmLink = document.createElement('button');
-      openFmLink.type = 'button';
-      openFmLink.className = 'fb2-btn fb2x-btn fb2x-btn-ghost';
-      bindText(openFmLink, 'open_fm');
-      openFmLink.hidden = true;
-      openFmLink.onclick = function () {
-        try { window.open('/files', '_blank', 'noopener'); } catch (e) {}
-      };
-      progressWrap.appendChild(openFmLink);
-      progressWrap.hidden = true;
-      bar.hidden = true;
-      card.appendChild(progressWrap);
+      // --- Прогресс показывается под той кнопкой, которая нажата ---
+      // У каждой кнопки/строки свой небольшой блок (полоса + стадия + итог).
+      var panels = [];
+      var activePanel = null;
+      var localPanel = null, refreshPanel = null, convertAllPanel = null;
 
+      function makeProgressPanel(host, afterEl) {
+        var el = document.createElement('div');
+        el.className = 'fb2x-progress';
+        el.hidden = true;
+        var pr = document.createElement('progress');
+        pr.max = 100; pr.value = 0;
+        pr.setAttribute('aria-label', L('progress_label'));
+        pr.setAttribute('role', 'progressbar');
+        pr.setAttribute('aria-valuemin', '0');
+        pr.setAttribute('aria-valuemax', '100');
+        pr.setAttribute('aria-valuenow', '0');
+        el.appendChild(pr);
+        var st = document.createElement('div');
+        st.className = 'fb2x-muted fb2x-status';
+        st.setAttribute('role', 'status');
+        st.setAttribute('aria-live', 'polite');
+        st.textContent = '';
+        el.appendChild(st);
+        var rl = document.createElement('div');
+        rl.className = 'fb2x-result-list';
+        el.appendChild(rl);
+        var fm = document.createElement('button');
+        fm.type = 'button';
+        fm.className = 'fb2-btn fb2x-btn fb2x-btn-ghost';
+        bindText(fm, 'open_fm');
+        fm.hidden = true;
+        fm.onclick = function () {
+          try { window.open('/files', '_blank', 'noopener'); } catch (e) {}
+        };
+        el.appendChild(fm);
+        if (afterEl && afterEl.parentNode === host) host.insertBefore(el, afterEl.nextSibling);
+        else host.appendChild(el);
+        var panel = {
+          el: el, bar: pr, status: st, results: rl, link: fm,
+          reset: function () {
+            pr.value = 0; pr.setAttribute('aria-valuenow', '0');
+            st.textContent = '';
+            st.classList.remove('fb2x-error', 'fb2x-warn');
+            rl.replaceChildren();
+            fm.hidden = true;
+          },
+          show: function () { el.hidden = false; }
+        };
+        panels.push(panel);
+        return panel;
+      }
       function setProgress(frac, text) {
-        progressWrap.hidden = false;
-        bar.hidden = false;
-        bar.value = Math.max(0, Math.min(100, Math.round(frac * 100)));
-        if (text !== undefined) status.textContent = text;
+        var p = activePanel || localPanel;
+        if (!p) return;
+        p.show();
+        var v = Math.max(0, Math.min(100, Math.round(frac * 100)));
+        p.bar.value = v;
+        p.bar.setAttribute('aria-valuenow', String(v));
+        if (text !== undefined) p.status.textContent = text;
       }
-      function setStatus(msg, isErr) {
-        progressWrap.hidden = false;
-        status.textContent = msg;
-        status.classList.toggle('fb2x-error', !!isErr);
-        status.classList.remove('fb2x-warn');
+      function setStatus(msg, isErr, panel) {
+        var p = panel || activePanel || localPanel || refreshPanel;
+        if (!p) return;
+        p.show();
+        p.status.textContent = msg;
+        p.status.classList.toggle('fb2x-error', !!isErr);
+        p.status.classList.remove('fb2x-warn');
       }
-      function renderResults(results) {
-        resultList.replaceChildren();
+      function renderResults(results, panel) {
+        var p = panel || activePanel || localPanel;
+        if (!p) return;
+        p.results.replaceChildren();
         results.forEach(function (r) {
           var row = document.createElement('div');
           row.className = 'fb2x-list-row fb2x-muted' +
@@ -1386,7 +1455,7 @@
           var sp = document.createElement('span');
           sp.textContent = r.text;
           row.appendChild(sp);
-          resultList.appendChild(row);
+          p.results.appendChild(row);
         });
       }
 
@@ -1953,7 +2022,7 @@
         var tasks = localFiles.map(function (item) {
           return { name: item.name, read: function () { return item.file.arrayBuffer(); } };
         });
-        runBatch(tasks, dest, optCheck.checked, nameSel.value, readFeatureOptions()).then(function () {
+        runBatch(tasks, dest, optCheck.checked, nameSel.value, readFeatureOptions(), localPanel).then(function () {
           localFiles = [];
           renderLocalList();
         });
@@ -1961,6 +2030,7 @@
       localBtn.disabled = true;
       sec1.appendChild(optDetails);
       sec1.appendChild(localBtn);
+      localPanel = makeProgressPanel(sec1, localBtn);
       card.appendChild(sec1);
 
       // ============ Секция 2: книги на ридере ============
@@ -1980,6 +2050,7 @@
       sec2Head.appendChild(h3b);
       sec2Head.appendChild(refreshBtn);
       sec2.appendChild(sec2Head);
+      refreshPanel = makeProgressPanel(sec2, sec2Head);
 
       var keepHint = document.createElement('div');
       keepHint.className = 'fb2x-muted';
@@ -2009,9 +2080,10 @@
         var tasks = files.map(function (f) {
           return { name: f.name, read: function () { return fetchAsBuffer(f.path); } };
         });
-        runBatch(tasks, folder, optCheck.checked, nameSel.value, readFeatureOptions());
+        runBatch(tasks, folder, optCheck.checked, nameSel.value, readFeatureOptions(), convertAllPanel);
       }, 'secondary');
       sec2.appendChild(convertAllBtn);
+      convertAllPanel = makeProgressPanel(sec2, convertAllBtn);
       card.appendChild(sec2);
 
       var currentDeviceFiles = [];
@@ -2048,28 +2120,34 @@
             el.className = 'fb2x-list-row';
             var span = document.createElement('span');
             span.textContent = f.name;
+            var rowPanel = null;
             var btn = makeButton(L('convert'), function () {
               runBatch([{ name: f.name, read: function () { return fetchAsBuffer(f.path); } }],
-                folder, optCheck.checked, nameSel.value, readFeatureOptions());
+                folder, optCheck.checked, nameSel.value, readFeatureOptions(), rowPanel);
             }, 'secondary');
             el.appendChild(span);
             el.appendChild(btn);
             deviceList.appendChild(el);
+            rowPanel = makeProgressPanel(deviceList, el);
           });
         } catch (e) {
           currentDeviceFiles = [];
           h3b.textContent = L('sec2');
           convertAllBtn.disabled = true;
-          setStatus(L('err', { msg: (e && e.message) || e }), true);
+          setStatus(L('err', { msg: (e && e.message) || e }), true, refreshPanel);
         }
       }
 
-      async function runBatch(tasks, destDir, optimize, nameMode, featureOptions) {
+      async function runBatch(tasks, destDir, optimize, nameMode, featureOptions, panel) {
         if (busy || !tasks.length) return;
+        var active = panel || activePanel || localPanel;
+        activePanel = active;
+        panels.forEach(function (p) {
+          if (p !== active) { p.el.hidden = true; p.reset(); }
+        });
+        active.reset();
+        active.show();
         setBusy(true);
-        status.classList.remove('fb2x-error', 'fb2x-warn');
-        resultList.replaceChildren();
-        openFmLink.hidden = true;
         var feat = featureOptions || {};
         var names = await fetchDirNames(destDir);
         var naming = {
@@ -2109,14 +2187,16 @@
             results.push({ kind: 'error', text: t.name + ' — ' + ((e && e.message) || e) });
           }
         }
-        renderResults(results);
-        openFmLink.hidden = false;
-        setProgress(1, L('done_summary', { ok: ok, skipped: skipped, fail: failedCount }));
-        if (failedCount) status.classList.add('fb2x-error');
-        else if (results.some(function (r) { return r.kind === 'warn'; })) status.classList.add('fb2x-warn');
+        if (!active) active = activePanel || localPanel;
+        if (active) {
+          renderResults(results, active);
+          active.link.hidden = false;
+          setProgress(1, L('done_summary', { ok: ok, skipped: skipped, fail: failedCount }));
+          if (failedCount) active.status.classList.add('fb2x-error');
+          else if (results.some(function (r) { return r.kind === 'warn'; })) active.status.classList.add('fb2x-warn');
+        }
         setBusy(false);
         renderLocalList();
-        await renderList();
       }
 
       card.addEventListener('change', persistState);

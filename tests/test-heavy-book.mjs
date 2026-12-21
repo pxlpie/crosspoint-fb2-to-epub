@@ -2,7 +2,8 @@ import fs from 'fs'; import vm from 'vm'; import JSZip from 'jszip'; import { DO
 import { fileURLToPath } from 'url';
 const base = fileURLToPath(new URL('../fb2-to-epub.crosspoint-plugin/', import.meta.url)).replace(/\/$/, '');
 import { fileURLToPath as _fu } from 'url';
-const BOOK = _fu(new URL('../../andzhej_sapkovskij-bashnya_lastochki-61f1af9139c99.fb2.zip', import.meta.url));
+let BOOK = _fu(new URL('../../andzhej_sapkovskij-bashnya_lastochki-61f1af9139c99.fb2.zip', import.meta.url));
+if (!fs.existsSync(BOOK)) BOOK = _fu(new URL('../../books/andzhej_sapkovskij-bashnya_lastochki-61f1af9139c99.fb2.zip', import.meta.url));
 const src=fs.readFileSync(base+'/fb2.js','utf8');
 if (!fs.existsSync(BOOK)) { console.log('SKIP: heavy book not found at '+BOOK); process.exit(0); }
 const sb={console,TextDecoder,TextEncoder,atob,btoa,Blob,crypto:globalThis.crypto,DOMParser,JSZip,setTimeout,clearTimeout};
@@ -23,11 +24,11 @@ ok(insp.filename==='Башня Ласточки.epub','inspect filename: '+insp.
 // Parse raw FB2 counts (to compare with output)
 const rawXml=new TextDecoder('utf-8').decode(new Uint8Array(fb2Ab));
 const rawDoc=new DOMParser({onError:(s,m)=>{ if(/error|fatal/i.test(s)) console.log('RAW XMLERR',m); }}).parseFromString(rawXml,'text/xml');
-const rawBodies=[...rawDoc.getElementsByTagNameNS('*','body')];
+const rawBodies=Array.from(rawDoc.getElementsByTagNameNS('*','body'));
 const rawMain=rawBodies.find(b=>!b.getAttribute('name')) || rawBodies[0];
-const rawEmptyLines=[...rawMain.getElementsByTagNameNS('*','empty-line')].length;
-const rawImages=[...rawMain.getElementsByTagNameNS('*','image')].length;
-const rawBinaries=[...rawDoc.getElementsByTagNameNS('*','binary')].length;
+const rawEmptyLines=Array.from(rawMain.getElementsByTagNameNS('*','empty-line')).length;
+const rawImages=Array.from(rawMain.getElementsByTagNameNS('*','image')).length;
+const rawBinaries=Array.from(rawDoc.getElementsByTagNameNS('*','binary')).length;
 console.log('raw: empty-lines='+rawEmptyLines+' images='+rawImages+' binaries='+rawBinaries);
 ok(rawEmptyLines>200 && rawImages>15,'heavy book fixture looks right');
 
@@ -109,7 +110,10 @@ function analyzeZip(ab, label, opts) {
     ok(imagesInHtml>=rawImages-2, label+': images rendered ('+imagesInHtml+'/'+rawImages+')');
     const imageFiles=names.filter(n=>/^OEBPS\/images\//.test(n));
     ok(imageFiles.length>=rawBinaries-1, label+': image files in EPUB ('+imageFiles.length+'/'+rawBinaries+')');
-    ok(navLinks.length>=14, label+': TOC entries ('+navLinks.length+')');
+    ok(navLinks.length===13, label+': TOC entries ('+navLinks.length+': Аннотация + 11 глав + Сноски)');
+    ok(!/<a href="[^"]+">Глава [12]<\/a>/.test(nav) && !/<text>Глава [12]<\/text>/.test(ncx), label+': no synthetic Глава 1/2 in TOC');
+    ok(!/<h1>Глава [12]<\/h1>/.test(docs['OEBPS/chapter-2.xhtml']||'') && !/<h1>Глава [12]<\/h1>/.test(docs['OEBPS/chapter-3.xhtml']||''), label+': imprint/epigraph pages have no synthetic h1');
+    ok(/<p>|<blockquote>/.test(docs['OEBPS/chapter-2.xhtml']||'') && /<blockquote>/.test(docs['OEBPS/chapter-3.xhtml']||''), label+': imprint/epigraph pages kept in EPUB');
     ok(!/&nbsp;/.test(allHtml), label+': no raw &nbsp; entities');
     // chapter part sizes
     const sizes=[];

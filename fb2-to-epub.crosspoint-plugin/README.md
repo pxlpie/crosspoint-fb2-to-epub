@@ -28,6 +28,8 @@ How to use:
    350 KB parts, TOC unchanged).
    The "Remember settings" checkbox keeps the panel state between visits;
    the language selector is in the card header.
+   Progress (bar and stage) is shown under the button you pressed; the result
+   stays there when done.
 5. Keep the page open while the conversion runs.
 
 РУССКИЙ
@@ -56,4 +58,6 @@ How to use:
    медленных книг)» — выключено (части 30 / 100 / 350 КБ, оглавление не
    меняется). Галочка «Запоминать настройки» сохраняет состояние панели между
    визитами; выбор языка — в заголовке карточки.
+   Прогресс (полоса и стадия) показывается под нажатой кнопкой; итог
+   остаётся там же.
 5. Не закрывайте страницу, пока идёт конвертация.

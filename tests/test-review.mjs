@@ -81,12 +81,12 @@ ok(/setImageMode\('none'\)/.test(src) && /kind === 'economy'[\s\S]{0,260}landsca
 ok(/xteink_x3_uc8279/.test(src), 'DEVICE_ORDER contains xteink_x3_uc8279');
 
 // --- 10) skip inspect only when reserved non-empty ---
-ok(/reservedNames && reservedNames\.size > 0/.test(src), 'inspect only when reserved names non-empty');
+ok(/hasReservedEpub/.test(src) && /skipExisting && nameMode !== 'source' && hasReservedEpub/.test(src), 'inspect only when reserved names contain an .epub');
 
 // --- cleanup ---
 ok(!/i18nEls/.test(src), 'i18nEls removed');
 ok(!/grayscale: true/.test(src), 'grayscale dead field removed');
-ok((src.match(/\.fb2x-status \{/g) || []).length === 1, 'single .fb2x-status base rule');
+ok((src.match(/\.fb2x \.fb2x-status \{/g) || []).length === 1, 'single .fb2x-status base rule');
 // --- design edits 0.9.6 ---
 ok(/lang_label: 'Язык'/.test(src) && /lang_label: 'Language'/.test(src), 'visible language label in both locales');
 ok(/lang_auto: 'Auto \(browser\)'/.test(src) && /lang_auto: 'Авто \(по браузеру\)'/.test(src), 'auto language option explains browser detection');
